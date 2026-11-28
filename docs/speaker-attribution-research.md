@@ -1121,6 +1121,46 @@ only change spelling (a cut-off tile name completed), 5 minutes lose one,
 75.9%, wrong 26.1% → 23.9% (by line, the transcript aligned by one shift);
 its largest change of person (3.6 minutes) is a correction.
 
+## Re-transcribing saved meetings with today's diarizer (2026-11-27)
+
+`tomoe session re-transcribe` identified a saved meeting's speakers with
+the post-meeting pass (sherpa-onnx), and kept no fingerprints, so a
+meeting recorded before Tomoe diarized during the meeting could never be
+rediarized or teach voice profiles. With `diarize_during_meeting` on, it
+now diarizes the system audio as a meeting diarized while it's recorded
+is, all at once (the parallel catch-up a meeting that ends behind gets):
+lines relabeled and named, profiles learnt, fingerprints saved.
+
+Where the system audio starts on the lines' clock is found from the
+audio: the shift (within ±3 s) that best lines the system-audio lines up
+with the track's speech. On the meetings below, recorded by a build from
+before this fork, lines are stamped 0.85–1.25 s after their speech
+(2.1 s in one); a meeting with saved fingerprints keeps its recorded
+offset.
+
+On 19 meetings recorded on Linux with that older build (13 h, 1 to 14
+remote speakers), scored against each meeting's Teams transcript placed
+on the audio (words of system-audio lines under the right person, by the
+best one-to-one label-person map; a meeting room's labels all map to
+the room), the lines as recorded and relabeled from the own diarizer at
+today's settings (ERes2Net English, threshold 0.6, merge 0.5, every 2nd
+window, small speakers absorbed):
+
+| | Words right | Worst meeting | Labels per meeting | Purity |
+|---|---|---|---|---|
+| as recorded (live tracker only) | 90.1% | 67.2% | 17–49 (0.4 extra, 0.6 missing with ≥ 20 words) | 93.6% |
+| today's diarizer | 97.4% | 91.1% | 0.4 extra, 0.2 missing (≥ 20 words) | 98.2% |
+
+Through the command itself, on copies of 10 of those meetings: 91.4% →
+98.6% of remote words under the right speaker (the same meetings, run
+through the bench's replay of the diarizer: 98.5%). The labels matched
+the number of remote people in 7 of the 10; one meeting had one label
+too many, one two too many (6 for 4 people), and one a label too few. A
+27-minute meeting took 4–6 minutes on a busy 16-core desktop (about 40
+CPU-minutes), its fingerprints 4.7 MB.
+
+`diarize_during_meeting = false` keeps the previous pass.
+
 ## Voice over the window's highlight (2026-10-29)
 
 Until now a name read from the meeting window always beat a voice
