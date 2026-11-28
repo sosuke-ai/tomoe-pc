@@ -55,3 +55,4 @@ go.work.sum
 # transcripts and names from real meetings
 /eval-*/
 /tune-*/
+/dist/

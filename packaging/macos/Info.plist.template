@@ -26,6 +26,8 @@
 	<string>public.app-category.productivity</string>
 	<key>NSMicrophoneUsageDescription</key>
 	<string>Tomoe needs microphone access to transcribe your speech.</string>
+	<key>NSAppleEventsUsageDescription</key>
+	<string>Tomoe asks System Events to type your dictated text into the app you are using.</string>
 	<key>NSScreenCaptureUsageDescription</key>
 	<string>Tomoe reads on-screen active-speaker labels to attach real names to transcript speakers.</string>
 </dict>

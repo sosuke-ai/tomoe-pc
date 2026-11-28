@@ -1,4 +1,4 @@
-.PHONY: dev-deps dev-tools stage-frontend fmt lint vet test test-integration test-coverage build build-gui build-cuda package install dev-cert-mac install-gui-mac install-relaunch-mac uninstall-relaunch-mac install-gpu clean download-model dev-gui
+.PHONY: dev-deps dev-tools stage-frontend fmt lint vet test test-integration test-coverage build build-gui build-cuda package package-linux install dev-cert-mac app-mac zip-mac install-gui-mac install-relaunch-mac uninstall-relaunch-mac install-gpu clean download-model dev-gui
 
 BINARY      := tomoe
 GUI_BINARY  := tomoe-gui
@@ -11,9 +11,10 @@ LINT_VERSION := v2.11.3
 SHERPA_VER   := v1.12.28
 TOMOE_LIB    := $(HOME)/.local/share/tomoe/lib
 
-# macOS .app bundle install (install-gui-mac target)
+# macOS .app bundle (app-mac, zip-mac, install-gui-mac targets)
 APP_NAME         := Tomoe
 APP_BUNDLE       := build/darwin/$(APP_NAME).app
+APP_ZIP          := dist/$(APP_NAME)-macos-arm64.zip
 APPLICATIONS_DIR := /Applications
 # A stable local identity, not ad-hoc (`codesign --sign -`): ad-hoc
 # signatures have no consistent identity across rebuilds, and macOS
@@ -21,8 +22,9 @@ APPLICATIONS_DIR := /Applications
 # honoring a "Tomoe" entry the Settings UI still shows as enabled once
 # the signature backing it changes -- exactly the failure mode hit
 # testing this. Signing every build with the same self-signed identity
-# (see dev-cert-mac) keeps grants valid across rebuilds.
-CODESIGN_IDENTITY := Tomoe Dev Signing
+# (see dev-cert-mac) keeps grants valid across rebuilds. CI, which has no
+# such keychain identity, overrides it with `CODESIGN_IDENTITY=-` (ad-hoc).
+CODESIGN_IDENTITY ?= Tomoe Dev Signing
 
 UNAME := $(shell uname)
 
@@ -136,6 +138,27 @@ package: build ## Create release tarball
 	mkdir -p dist
 	tar czf dist/$(BINARY)-linux-amd64.tar.gz $(BINARY) $(wildcard $(GUI_BINARY)) README.md LICENSE docs/
 
+LINUX_PKG := dist/$(BINARY)-linux-amd64
+
+package-linux: build ## Self-contained Linux tarball: binaries + the sherpa-onnx/ONNX Runtime libraries they link, found via $ORIGIN/lib (needs patchelf)
+	rm -rf $(LINUX_PKG) $(LINUX_PKG).tar.gz
+	mkdir -p $(LINUX_PKG)/lib
+	# Same idea as app-mac: the binaries' runpath points into the Go module
+	# cache, which only exists on the build machine, so copy the libraries
+	# they need from there and point the binaries at ./lib instead.
+	@set -e; for bin in $(BINARY) $(GUI_BINARY); do \
+		[ -f $$bin ] || continue; \
+		install -m 755 $$bin $(LINUX_PKG)/$$bin; \
+		for rp in $$(readelf -d $$bin | sed -n 's/.*(R\(UN\)\{0,1\}PATH).*\[\(.*\)\]/\2/p' | tr : ' '); do \
+			for lib in $$(ldd $$bin | awk -v dir="$$rp/" 'index($$3, dir) == 1 {print $$3}'); do \
+				install -m 644 "$$lib" $(LINUX_PKG)/lib/; \
+			done; \
+		done; \
+		patchelf --set-rpath '$$ORIGIN/lib' $(LINUX_PKG)/$$bin; \
+	done
+	cp README.md LICENSE $(LINUX_PKG)/
+	tar -C dist -czf $(LINUX_PKG).tar.gz $(notdir $(LINUX_PKG))
+
 ## Install / Clean ────────────────────────────────────────────────────
 
 install: build ## Install to GOPATH/bin
@@ -164,9 +187,9 @@ endif
 		echo "Created '$(CODESIGN_IDENTITY)'. If macOS ever prompts for keychain access when codesign uses it, choose \"Always Allow\"."; \
 	fi
 
-install-gui-mac: build dev-cert-mac ## Rebuild the GUI and (re)install /Applications/Tomoe.app + Dock icon (macOS only)
+app-mac: build ## Assemble build/darwin/Tomoe.app: binaries, bundled dylibs, Info.plist, signed as CODESIGN_IDENTITY (macOS only)
 ifneq ($(UNAME),Darwin)
-	$(error install-gui-mac is macOS-only)
+	$(error app-mac is macOS-only)
 endif
 	rm -rf $(APP_BUNDLE)
 	mkdir -p $(APP_BUNDLE)/Contents/MacOS
@@ -182,7 +205,7 @@ endif
 	# and ONNX Runtime, otherwise found in the Go module cache, which only
 	# exists on the build machine) and point the binaries at the bundled
 	# copies instead. Tomoe's own diarizer finds ONNX Runtime the same way
-	# (internal/diarize's findOnnxRuntime).
+	# (internal/onnxrt's findOnnxRuntime).
 	mkdir -p $(APP_BUNDLE)/Contents/Frameworks
 	@set -e; for bin in $(BINARY) $(GUI_BINARY); do \
 		dst=$(APP_BUNDLE)/Contents/MacOS/$$bin; \
@@ -195,7 +218,22 @@ endif
 		install_name_tool -add_rpath @executable_path/../Frameworks $$dst; \
 	done
 	sed 's/__VERSION__/$(VERSION)/g' packaging/macos/Info.plist.template > $(APP_BUNDLE)/Contents/Info.plist
+	# Sign inside out: install_name_tool voided the linker's signatures, and
+	# Apple silicon refuses to run unsigned code, so the dylibs and the CLI
+	# get their own signatures before the bundle's seals them.
+	codesign --sign "$(CODESIGN_IDENTITY)" --force $(APP_BUNDLE)/Contents/Frameworks/*.dylib $(APP_BUNDLE)/Contents/MacOS/$(BINARY)
 	codesign --sign "$(CODESIGN_IDENTITY)" --force --deep $(APP_BUNDLE)
+	codesign --verify --deep --strict $(APP_BUNDLE)
+
+zip-mac: app-mac ## Zip build/darwin/Tomoe.app into dist/Tomoe-macos-arm64.zip for handing to testers (macOS only)
+	mkdir -p dist
+	rm -f $(APP_ZIP)
+	ditto -c -k --keepParent $(APP_BUNDLE) $(APP_ZIP)
+
+install-gui-mac: dev-cert-mac app-mac ## Rebuild the GUI and (re)install /Applications/Tomoe.app + Dock icon (macOS only)
+ifneq ($(UNAME),Darwin)
+	$(error install-gui-mac is macOS-only)
+endif
 	rm -rf "$(APPLICATIONS_DIR)/$(APP_NAME).app"
 	ditto $(APP_BUNDLE) "$(APPLICATIONS_DIR)/$(APP_NAME).app"
 	@echo "Installed $(APPLICATIONS_DIR)/$(APP_NAME).app (version $(VERSION)), signed with '$(CODESIGN_IDENTITY)'."
