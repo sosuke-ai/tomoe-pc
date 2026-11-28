@@ -31,6 +31,8 @@ type Service struct {
 	clock   clock
 	// rollover is how often Start checks whether the local day changed.
 	rollover time.Duration
+	// keepDays is how many past days the day cache keeps (see Prune).
+	keepDays int
 
 	mu       sync.Mutex
 	enricher calendar.Enricher
@@ -56,6 +58,7 @@ func NewService(matches *Store, log io.Writer) *Service {
 		log:      log,
 		clock:    clock{now: time.Now, loc: time.Local},
 		rollover: time.Minute,
+		keepDays: config.DefaultKeepDays,
 	}
 }
 
@@ -77,8 +80,13 @@ func (s *Service) Configure(cfg config.CalendarConfig) {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	s.keepDays = cfg.KeepDays
+	if s.keepDays < 1 || s.keepDays > 365 {
+		s.logf("calendar: keep_days = %d is out of range (1-365); keeping %d days", cfg.KeepDays, config.DefaultKeepDays)
+		s.keepDays = config.DefaultKeepDays
+	}
 	if s.builtin == nil {
-		s.icals, s.plugins = buildSources(cfg, s.days, s.clock, s.log)
+		s.icals, s.plugins = buildSources(cfg, s.days, s.clock, s.keepDays, s.log)
 		providers := append([]Provider(nil), s.icals...)
 		for _, p := range s.plugins {
 			providers = append(providers, p)
@@ -109,7 +117,7 @@ func (s *Service) Configure(cfg config.CalendarConfig) {
 
 // buildSources makes the sources cfg configures: its ICS feeds and its
 // source plug-ins. A bad entry is logged and left out.
-func buildSources(cfg config.CalendarConfig, days *DayCache, clk clock, log io.Writer) (icals []Provider, plugins []*pluginSource) {
+func buildSources(cfg config.CalendarConfig, days *DayCache, clk clock, keepDays int, log io.Writer) (icals []Provider, plugins []*pluginSource) {
 	for _, name := range cfg.Sources() {
 		switch name {
 		case "ical":
@@ -127,7 +135,7 @@ func buildSources(cfg config.CalendarConfig, days *DayCache, clk clock, log io.W
 				icals = append(icals, p)
 			}
 		case "plugin":
-			plugins = buildPluginSources(cfg.Plugins, days, clk, log)
+			plugins = buildPluginSources(cfg.Plugins, days, clk, keepDays, log)
 		default:
 			// Providers a later release may add (google, outlook): naming
 			// one isn't an error, so a config can be written ahead of time.

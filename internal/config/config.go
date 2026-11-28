@@ -356,6 +356,10 @@ type CalendarConfig struct {
 	MatchEndWindowBound     bool     `toml:"match_end_window_bound"`     // false = unbounded (meetings run long)
 	MatchScoreThreshold     int      `toml:"match_score_threshold"`      // events below this are "no match"
 	CacheTTLSeconds         int      `toml:"cache_ttl_seconds"`          // in-memory provider-result cache TTL
+	// KeepDays is how many past days of calendar plug-ins' answers are
+	// kept in the local cache (1–365, default 7): today−KeepDays is kept,
+	// older days are removed daily.
+	KeepDays int `toml:"keep_days"`
 	// MyEmails are the calendar owner's own addresses: an ICS event's
 	// ATTENDEE with one of them says how they answered the invite (a
 	// declined event never matches on time alone). Optional.
@@ -365,6 +369,9 @@ type CalendarConfig struct {
 	Plugins             []CalendarPluginConfig    `toml:"plugin,omitempty"`
 	ParticipantResolver ParticipantResolverConfig `toml:"participant_resolver"`
 }
+
+// DefaultKeepDays is [calendar] keep_days when unset or out of range.
+const DefaultKeepDays = 7
 
 // CalendarPluginConfig is one calendar source plug-in: a [[calendar.plugin]]
 // entry. Tomoe asks it for each day's events once a day and caches the
@@ -569,6 +576,7 @@ func DefaultConfig() *Config {
 			MatchEndWindowBound:     false,
 			MatchScoreThreshold:     40,
 			CacheTTLSeconds:         300,
+			KeepDays:                DefaultKeepDays,
 			Jev: JevConfig{
 				Enabled:                  false,
 				TopicWeight:              40,

@@ -161,7 +161,7 @@ func pluginService(t *testing.T, clk *fakeClock, days *DayCache, entries ...conf
 	}
 	s.days = days
 	s.clock = clock{now: clk.now, loc: toronto}
-	s.Configure(config.CalendarConfig{Enabled: true, MatchStartWindowMinutes: 15, MatchScoreThreshold: 25, Plugins: entries})
+	s.Configure(config.CalendarConfig{Enabled: true, MatchStartWindowMinutes: 15, MatchScoreThreshold: 25, KeepDays: 7, Plugins: entries})
 	return s, log
 }
 

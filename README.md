@@ -158,6 +158,7 @@ enabled = false
 match_start_window_minutes = 15    # how far from an event's start a recording's start still scores
 match_score_threshold = 40         # only weighs in when several meetings overlap a recording; a lone one always matches
 my_emails = []                     # your addresses, so ICS events you declined are never matched on time alone
+keep_days = 7                      # past days of plug-ins' answers kept in the local cache (1-365); older ones are removed daily
 
 [[calendar.ical]]                  # an ICS feed; one block per feed
 name = 'Personal'

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/sosuke-ai/tomoe-pc/calendar"
@@ -59,9 +60,14 @@ type pluginSource struct {
 	timeout  time.Duration
 	refetch  bool
 	days     *DayCache
+	keepDays int // past days the cache keeps; an older day isn't written
 	clock    clock
-	zone     string // IANA name of clock.loc, or ""
-	log      io.Writer
+	// passing is the last day fetched that was too old to cache, kept in
+	// memory only so the match it was fetched for can read it.
+	passingMu sync.Mutex
+	passing   *Day
+	zone      string // IANA name of clock.loc, or ""
+	log       io.Writer
 }
 
 // Name implements Provider.
@@ -81,6 +87,9 @@ func (p *pluginSource) ListEvents(_ context.Context, from, to time.Time) ([]cale
 		if err != nil {
 			_, _ = fmt.Fprintf(p.log, "calendar %s: %v\n", p.name, err)
 			continue
+		}
+		if d == nil {
+			d = p.passingDay(day.Format(dateLayout))
 		}
 		if d == nil {
 			continue
@@ -112,6 +121,9 @@ func (p *pluginSource) Ensure(ctx context.Context, date string) (*Day, error) {
 	}
 	if d, err := p.days.Load(p.name, date); err == nil && current(d, from) {
 		return d, nil
+	}
+	if d := p.passingDay(date); d != nil {
+		return d, nil // too old to cache, fetched for this run already
 	}
 	return p.fetch(ctx, date, func(d *Day) bool { return current(d, from) })
 }
@@ -202,12 +214,45 @@ func (p *pluginSource) fetch(ctx context.Context, date string, skip func(*Day) b
 		FetchedAt: began,
 		Events:    p.clean(events, from, to),
 	}
+	if p.tooOld(date) {
+		// Used for this match or listing, never kept on disk: the cache
+		// holds keep_days past days at most.
+		p.passingMu.Lock()
+		p.passing = d
+		p.passingMu.Unlock()
+		_, _ = fmt.Fprintf(p.log, "calendar %s: %d event(s) on %s (older than keep_days: not cached)\n", p.name, len(d.Events), date)
+		return d, nil
+	}
 	if err := p.days.Save(d); err != nil {
 		_, _ = fmt.Fprintf(p.log, "calendar %s: %v\n", p.name, err)
 		return nil, err
 	}
 	_, _ = fmt.Fprintf(p.log, "calendar %s: %d event(s) on %s\n", p.name, len(d.Events), date)
 	return d, nil
+}
+
+// passingDay is the too-old day fetched last if it is date's, else nil.
+func (p *pluginSource) passingDay(date string) *Day {
+	p.passingMu.Lock()
+	defer p.passingMu.Unlock()
+	if p.passing != nil && p.passing.Date == date {
+		return p.passing
+	}
+	return nil
+}
+
+// tooOld reports whether date is older than the cache keeps (see
+// DayCache.Prune).
+func (p *pluginSource) tooOld(date string) bool {
+	keep := p.keepDays
+	if keep < 1 {
+		keep = config.DefaultKeepDays
+	}
+	today, err := time.ParseInLocation(dateLayout, p.clock.today(), p.clock.loc)
+	if err != nil {
+		return false
+	}
+	return date < today.AddDate(0, 0, -keep).Format(dateLayout)
 }
 
 // clean applies the protocol's rules to a source's events: each needs a
@@ -278,7 +323,7 @@ func normalizeResponse(s string) string {
 // bad entry (a bad or repeated name, a plug-in that isn't installed, a
 // value whose ${VAR} or $(command) couldn't be expanded) is logged and left
 // out; the rest still work.
-func buildPluginSources(entries []config.CalendarPluginConfig, days *DayCache, clk clock, log io.Writer) []*pluginSource {
+func buildPluginSources(entries []config.CalendarPluginConfig, days *DayCache, clk clock, keepDays int, log io.Writer) []*pluginSource {
 	var out []*pluginSource
 	seen := map[string]bool{}
 	zone := zoneName(clk.loc)
@@ -336,6 +381,7 @@ func buildPluginSources(entries []config.CalendarPluginConfig, days *DayCache, c
 			timeout:  timeout,
 			refetch:  e.Refetches(),
 			days:     days,
+			keepDays: keepDays,
 			clock:    clk,
 			zone:     zone,
 			log:      log,

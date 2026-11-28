@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"time"
 
 	"github.com/sosuke-ai/tomoe-pc/calendar"
@@ -192,4 +193,85 @@ func writePrivate(path string, data []byte) error {
 		return fmt.Errorf("calendar: %w", err)
 	}
 	return nil
+}
+
+// Prune removes every cached day older than keep days before today
+// (today−keep is kept, today−keep−1 removed), by local date, in every
+// source's folder, including sources no longer configured. A source's
+// refetch note older than what is kept goes too, and a folder left empty
+// is removed. Only day files, refetch.json and empty folders are touched.
+// It returns how many days it removed and the first failure, after going
+// on with the rest.
+func (c *DayCache) Prune(today string, keep int) (removed int, err error) {
+	t, perr := time.Parse(dateLayout, today)
+	if perr != nil {
+		return 0, fmt.Errorf("calendar days: bad date %q", today)
+	}
+	oldest := t.AddDate(0, 0, -keep) // the oldest day kept
+	entries, rerr := os.ReadDir(c.dir)
+	if errors.Is(rerr, os.ErrNotExist) {
+		return 0, nil
+	}
+	if rerr != nil {
+		return 0, fmt.Errorf("calendar days: %w", rerr)
+	}
+	note := func(e error) {
+		if err == nil && e != nil {
+			err = fmt.Errorf("calendar days: %w", e)
+		}
+	}
+	for _, src := range entries {
+		if !src.IsDir() || !ValidSourceName(src.Name()) {
+			continue
+		}
+		dir := filepath.Join(c.dir, src.Name())
+		files, e := os.ReadDir(dir)
+		if e != nil {
+			note(e)
+			continue
+		}
+		for _, f := range files {
+			date, isDay := strings.CutSuffix(f.Name(), ".json")
+			d, perr := time.Parse(dateLayout, date)
+			if !isDay || perr != nil || !d.Before(oldest) {
+				continue
+			}
+			if e := os.Remove(filepath.Join(dir, f.Name())); e != nil {
+				note(e)
+				continue
+			}
+			removed++
+		}
+		if at := c.LastRefetch(src.Name()); !at.IsZero() && at.Format(dateLayout) < oldest.Format(dateLayout) {
+			note(ignoreMissing(os.Remove(filepath.Join(dir, "refetch.json"))))
+		}
+		if rest, e := os.ReadDir(dir); e == nil && len(rest) == 0 {
+			note(c.removeEmpty(dir))
+		}
+	}
+	return removed, err
+}
+
+// removeEmpty removes a source's folder if it is still empty once its lock
+// is free (another process may be about to cache a day in it); if the
+// lock stays busy, the folder is left for the next prune.
+func (c *DayCache) removeEmpty(dir string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	unlock, err := plugin.LockDir(ctx, dir)
+	if err != nil {
+		return nil
+	}
+	defer unlock()
+	if rest, err := os.ReadDir(dir); err != nil || len(rest) > 0 {
+		return nil
+	}
+	return ignoreMissing(os.Remove(dir))
+}
+
+func ignoreMissing(err error) error {
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	return err
 }

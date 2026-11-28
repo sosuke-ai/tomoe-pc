@@ -33,10 +33,20 @@ Both can be used at once; their events are pooled.
 - **Tomoe sends this nowhere.** The one exception is when you send a meeting
   with a [transcript plug-in](transcript-plugins.md). The transcript then
   carries the matched event's title and the invited people's names.
-- **Deleting a meeting deletes its match.** You can delete the whole
-  `~/.local/state/tomoe/calendar` folder at any time. Days are asked for again
-  when needed, and meetings are matched again when re-transcribed or shown
-  by `tomoe calendar`.
+- **Only a week of calendar is kept.** Plug-ins' days older than
+  `keep_days` (default 7) are removed every day: when the app or `tomoe
+  start` starts, at each midnight while they run, and after `tomoe
+  calendar`. Today minus 7 days is kept and anything older goes, including
+  days of plug-ins you have since removed from the config. An older day
+  that a re-transcription or `tomoe calendar --date` asks for is used for
+  that run and never written down.
+- **A meeting's match lasts as long as the meeting.** It holds only the one
+  event the meeting was matched to, so the recording keeps its name after
+  that day leaves the cache. Deleting the meeting deletes its match.
+- **Deleting the cache is always safe.** You can delete the whole
+  `~/.local/state/tomoe/calendar` folder at any time. Days are asked for
+  again when needed, and meetings are matched again when re-transcribed or
+  shown by `tomoe calendar`.
 - **A plug-in runs as you.** It has your privileges, the same as any program
   you start. Only set up plug-ins you trust, as you would a shell script.
 
@@ -47,6 +57,7 @@ In `~/.config/tomoe/config.toml`:
 ```toml
 [calendar]
 enabled = true
+keep_days = 7        # past days of plug-ins' answers to keep (1-365); see section 1
 ```
 
 Then add at least one source (sections 3 and 4). Restart Tomoe (the app or

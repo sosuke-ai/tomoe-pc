@@ -123,6 +123,7 @@ func showCalendar(ctx context.Context, out, log io.Writer, date string, refresh 
 			}
 		}
 	}
+	defer svc.Prune() // keep_days: a past day asked for here isn't kept
 	if len(recordings) > 0 && len(unmatched) > 0 {
 		_, _ = fmt.Fprintln(out, "\nRecordings not matched to an event")
 		for _, sess := range unmatched {

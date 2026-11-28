@@ -675,7 +675,13 @@ and `calendar.Event`'s `all_day`, `status` and `platform` fields are public.
 - **Day cache.** `internal/calendar.DayCache`:
   `$XDG_STATE_HOME/tomoe/calendar/days/<source>/<date>.json` with
   `fetched_at`, files 0600 and folders 0700. A per-source flock (held while
-  asking) makes the app and the daemon share one answer.
+  asking) makes the app and the daemon share one answer. Retention:
+  `[calendar] keep_days` (default 7, 1–365): days older than today−keep_days
+  (by local date) are pruned in every source folder, configured or not, with
+  stale `refetch.json` notes and empty folders, at start, at each rollover
+  and after `tomoe calendar`; a failure only logs. An older day fetched for
+  a save or `tomoe calendar --date` is used for that run (kept in memory)
+  but never written. Per-session matches live as long as their session.
 - **When a plug-in is asked** (`internal/calendar.Service`): at start and
   at each local-day rollover, checked each minute so a wake from sleep
   counts, for today unless it is cached; at save for the meeting's day when

@@ -37,11 +37,12 @@ func (s *Service) refetchMiss(ctx context.Context, plugins []*pluginSource, day 
 	return answered
 }
 
-// Start asks each calendar source plug-in for today's events, unless they
-// are cached already, and again each time the local day changes, until
-// ctx is done. It returns at once; the asking happens in the background,
-// and a failure waits for the next occasion (a save, the next day). The
-// app and the daemon call it once they are up; a CLI command never does.
+// Start prunes the day cache (see Prune) and asks each calendar source
+// plug-in for today's events, unless they are cached already; then again
+// each time the local day changes, until ctx is done. It returns at once;
+// the work happens in the background, and a failure waits for the next
+// occasion (a save, the next day). The app and the daemon call it once
+// they are up; a CLI command never does.
 func (s *Service) Start(ctx context.Context) {
 	if s == nil {
 		return
@@ -49,9 +50,6 @@ func (s *Service) Start(ctx context.Context) {
 	s.mu.Lock()
 	plugins := s.plugins
 	s.mu.Unlock()
-	if len(plugins) == 0 {
-		return
-	}
 	go s.daily(ctx, plugins)
 }
 
@@ -65,6 +63,7 @@ func (s *Service) daily(ctx context.Context, plugins []*pluginSource) {
 	for {
 		if today := s.clock.today(); today != asked {
 			asked = today
+			s.Prune()
 			s.eachPlugin(plugins, func(p *pluginSource) { _, _ = p.Ensure(ctx, today) })
 		}
 		select {
@@ -131,6 +130,24 @@ func (s *Service) Day(ctx context.Context, date string, refresh bool) ([]SourceD
 	}
 	wg.Wait()
 	return out, nil
+}
+
+// Prune removes cached days older than keep_days (see DayCache.Prune),
+// for every source folder, configured or not. A failure is only logged.
+func (s *Service) Prune() {
+	if s == nil || s.days == nil {
+		return
+	}
+	s.mu.Lock()
+	keep := s.keepDays
+	s.mu.Unlock()
+	removed, err := s.days.Prune(s.clock.today(), keep)
+	if err != nil {
+		s.logf("calendar: pruning the day cache: %v", err)
+	}
+	if removed > 0 {
+		s.logf("calendar: removed %d cached day(s) older than %d days", removed, keep)
+	}
 }
 
 // Today is the local date now, YYYY-MM-DD.
