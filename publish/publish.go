@@ -131,4 +131,7 @@ type Receipt struct {
 	Publisher   string    `json:"publisher,omitempty"` // the [[publish]] entry's name
 	SessionID   string    `json:"session_id,omitempty"`
 	PublishedAt time.Time `json:"published_at,omitzero"`
+	// Digest identifies the transcript sent (a SHA-256 of its JSON), so
+	// Tomoe can tell whether the session changed since.
+	Digest string `json:"digest,omitempty"`
 }

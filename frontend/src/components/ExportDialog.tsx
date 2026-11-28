@@ -11,7 +11,8 @@ interface PublisherView {
   auto: boolean;
   sent_at?: string; // when this session was last sent there
   url?: string;
-  resend_warning?: string; // what sending it there again does
+  changed?: boolean; // sent there, and changed since
+  resend_warning?: string; // what replacing that copy does
 }
 
 const formats = [
@@ -28,6 +29,9 @@ export default function ExportDialog({ sessionId, onClose }: Props) {
   // None by default: then this dialog shows no Send buttons.
   const [publishers, setPublishers] = useState<PublisherView[]>([]);
   const [sending, setSending] = useState<string | null>(null);
+  // A publisher whose earlier copy would be replaced: its warning shows
+  // and Replace confirms.
+  const [confirming, setConfirming] = useState<PublisherView | null>(null);
   const [sendResult, setSendResult] = useState<{ ok: boolean; text: string } | null>(null);
 
   useEffect(() => {
@@ -36,11 +40,18 @@ export default function ExportDialog({ sessionId, onClose }: Props) {
       .catch(() => setPublishers([]));
   }, [sessionId]);
 
-  async function handleSend(name: string) {
+  async function handleSend(p: PublisherView, replace: boolean) {
+    if (p.changed && !replace) {
+      setConfirming(p); // say what replacing does first
+      setSendResult(null);
+      return;
+    }
+    const name = p.name;
+    setConfirming(null);
     setSending(name);
     setSendResult(null);
     try {
-      const text = await window.go.backend.App.PublishSession(sessionId, name);
+      const text = await window.go.backend.App.PublishSession(sessionId, name, replace);
       setSendResult({ ok: true, text: `${name}: ${text}` });
       setPublishers((await window.go.backend.App.ListPublishers(sessionId)) || []);
     } catch (e) {
@@ -90,20 +101,30 @@ export default function ExportDialog({ sessionId, onClose }: Props) {
                 <button
                   key={p.name}
                   className="btn btn-secondary btn-sm"
-                  disabled={sending !== null}
-                  onClick={() => handleSend(p.name)}
+                  disabled={sending !== null || confirming !== null}
+                  onClick={() => handleSend(p, false)}
                   title={p.sent_at
-                    ? `Sent ${new Date(p.sent_at).toLocaleString()}; sending again replaces that copy`
+                    ? `Sent ${new Date(p.sent_at).toLocaleString()}${p.changed ? '; changed since' : '; unchanged since'}`
                     : 'Not sent there yet'}
                 >
                   {sending === p.name ? `Sending to ${p.name}...` : `${p.sent_at ? 'Resend' : 'Send'} to ${p.name}`}
                 </button>
               ))}
             </div>
-            {publishers.some(p => p.resend_warning) && (
+            {confirming && (
               // Wraps within the dialog rather than widening it.
-              <div style={{ width: 0, minWidth: '100%', fontSize: 11, color: 'var(--text-dim)', marginTop: 6 }}>
-                {publishers.find(p => p.resend_warning)?.resend_warning}
+              <div style={{ width: 0, minWidth: '100%', marginTop: 6 }}>
+                <div style={{ fontSize: 12, color: 'var(--text-dim)', marginBottom: 6 }}>
+                  {confirming.name}: {confirming.resend_warning}
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button className="btn btn-secondary btn-sm btn-danger" onClick={() => handleSend(confirming, true)}>
+                    Replace
+                  </button>
+                  <button className="btn btn-secondary btn-sm" onClick={() => setConfirming(null)}>
+                    Keep the copy sent before
+                  </button>
+                </div>
               </div>
             )}
             {sendResult && (

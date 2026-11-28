@@ -26,8 +26,10 @@ type PublisherView struct {
 	// never; URL opens that copy when the service gave one.
 	SentAt string `json:"sent_at,omitempty"`
 	URL    string `json:"url,omitempty"`
-	// ResendWarning is what sending the session there again does, when it
-	// was sent there before.
+	// Changed: sent there before, and the session has changed since, so
+	// sending it again would replace that copy (ResendWarning says what
+	// that does). Sent and unchanged, sending again just says so.
+	Changed       bool   `json:"changed,omitempty"`
 	ResendWarning string `json:"resend_warning,omitempty"`
 }
 
@@ -40,6 +42,11 @@ func (a *App) ListPublishers(sessionID string) ([]PublisherView, error) {
 		return nil, nil // no config, no publishers
 	}
 	receipts := ipublish.NewReceipts(ipublish.DefaultReceiptDir())
+	digest := ""
+	r := &ipublish.Runner{SessionsDir: config.SessionDir(), Receipts: receipts, YourName: cfg.Output.YourName}
+	if tr, err := r.Transcript(sessionID); err == nil {
+		digest = ipublish.Digest(tr)
+	}
 	out := []PublisherView{}
 	for _, c := range cfg.Publish {
 		if !ipublish.ValidName(c.Name) {
@@ -51,7 +58,10 @@ func (a *App) ListPublishers(sessionID string) ([]PublisherView, error) {
 			if !rec.PublishedAt.IsZero() {
 				v.SentAt = rec.PublishedAt.Format(time.RFC3339)
 			}
-			v.ResendWarning = "Resend: " + ipublish.ReplaceWarning + "."
+			if rec.Digest != digest {
+				v.Changed = true
+				v.ResendWarning = "Changed since it was sent: " + ipublish.ReplaceWarning + "."
+			}
 		}
 		out = append(out, v)
 	}
@@ -59,9 +69,10 @@ func (a *App) ListPublishers(sessionID string) ([]PublisherView, error) {
 }
 
 // PublishSession sends the session with this id to the publisher named,
-// replacing the copy sent there before (the dialog says what that does:
-// ipublish.ReplaceWarning), and says how it went.
-func (a *App) PublishSession(sessionID, name string) (string, error) {
+// and says how it went. Sent there before, it goes again only with
+// replace, which the dialog asks for after showing what replacing does
+// (PublisherView.ResendWarning); unchanged, it just says it's up to date.
+func (a *App) PublishSession(sessionID, name string, replace bool) (string, error) {
 	a.fixSignals()
 	cfg, err := config.Load(config.Path())
 	if err != nil {
@@ -81,7 +92,7 @@ func (a *App) PublishSession(sessionID, name string) (string, error) {
 		return "", err
 	}
 	r := &ipublish.Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: ipublish.NewReceipts(ipublish.DefaultReceiptDir()), YourName: cfg.Output.YourName}
-	results, err := r.Publish(context.Background(), sessionID, targets, true) // the button is the user asking
+	results, err := r.Publish(context.Background(), sessionID, targets, replace)
 	if err != nil {
 		return "", err
 	}
