@@ -98,6 +98,16 @@ type Result struct {
 // to send.
 var ErrNothingSaid = errors.New("nothing was said in this session")
 
+// ErrAlreadySent is a session sent to the target before, pushed without
+// asking to replace that copy: a session goes out once unless the user
+// sends it again on purpose.
+var ErrAlreadySent = errors.New("already sent")
+
+// ReplaceWarning is what sending a session again does, for the user to
+// read before they do.
+const ReplaceWarning = "replacing drops the copy sent before, with any shares made on it, " +
+	"and the service redoes its notes (Mark sends their action items again)"
+
 // Pick is the targets named, in config order, or every target when none
 // is named. A name not configured is an error.
 func (r *Runner) Pick(names []string) ([]Target, error) {
@@ -171,9 +181,11 @@ func (r *Runner) Request(id string, t Target) (publish.Request, error) {
 }
 
 // Publish pushes the session with this id to each of targets and keeps
-// each receipt. Only reading the session can fail as a whole; each
-// target's own failure is in its Result.
-func (r *Runner) Publish(ctx context.Context, id string, targets []Target) ([]Result, error) {
+// each receipt. A target it was sent to before gets it again only with
+// replace (see ReplaceWarning); otherwise its Result is ErrAlreadySent.
+// Only reading the session can fail as a whole; each target's own failure
+// is in its Result.
+func (r *Runner) Publish(ctx context.Context, id string, targets []Target, replace bool) ([]Result, error) {
 	tr, err := r.load(id)
 	if err != nil {
 		return nil, err
@@ -186,18 +198,24 @@ func (r *Runner) Publish(ctx context.Context, id string, targets []Target) ([]Re
 			results = append(results, res)
 			continue
 		}
-		res.Receipt, res.Replaced, res.Err = r.publishOne(ctx, tr, t)
+		res.Receipt, res.Replaced, res.Err = r.publishOne(ctx, tr, t, replace)
 		results = append(results, res)
 	}
 	return results, nil
 }
 
-func (r *Runner) publishOne(ctx context.Context, tr publish.Transcript, t Target) (publish.Receipt, bool, error) {
-	unlock := lockPush(tr.SessionID, t.Name)
+func (r *Runner) publishOne(ctx context.Context, tr publish.Transcript, t Target, replace bool) (publish.Receipt, bool, error) {
+	unlock, err := r.lock(tr.SessionID, t.Name)
+	if err != nil {
+		return publish.Receipt{}, false, err
+	}
 	defer unlock()
 	prev, err := r.Receipts.Load(tr.SessionID, t.Name)
 	if err != nil {
 		return publish.Receipt{}, false, err
+	}
+	if prev != nil && !replace {
+		return *prev, false, fmt.Errorf("%w on %s (id %s)", ErrAlreadySent, prev.PublishedAt.Local().Format("2006-01-02 15:04"), prev.ID)
 	}
 	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	defer cancel()
@@ -237,9 +255,13 @@ func (r *Runner) Unpublish(ctx context.Context, id string, targets []Target) ([]
 }
 
 func (r *Runner) unpublishOne(ctx context.Context, sess *session.Session, t Target) (Result, bool) {
-	unlock := lockPush(sess.ID, t.Name)
-	defer unlock()
 	res := Result{SessionID: sess.ID, Title: sess.Title, Target: t.Name}
+	unlock, err := r.lock(sess.ID, t.Name)
+	if err != nil {
+		res.Err = err
+		return res, true
+	}
+	defer unlock()
 	prev, err := r.Receipts.Load(sess.ID, t.Name)
 	if err != nil {
 		res.Err = err
@@ -265,19 +287,31 @@ func (r *Runner) unpublishOne(ctx context.Context, sess *session.Session, t Targ
 }
 
 // pushLocks serializes pushes of one session to one target within the
-// process (the app's auto-push and its Send button, say), so the second
-// sees the first's receipt instead of making another copy.
+// process (the app's auto-push and its Send button, say).
 var pushLocks sync.Map // "<session id>/<target>" -> *sync.Mutex
 
-func lockPush(sessionID, target string) (unlock func()) {
+// lock serializes pushes of one session to one target, within the process
+// and across Tomoe's processes (the app, the daemon, the CLI), so the
+// second sees the first's receipt instead of making another copy.
+func (r *Runner) lock(sessionID, target string) (unlock func(), err error) {
 	m, _ := pushLocks.LoadOrStore(sessionID+"/"+target, &sync.Mutex{})
 	mu := m.(*sync.Mutex)
 	mu.Lock()
-	return mu.Unlock
+	unlockDir, err := r.Receipts.lockSession(sessionID)
+	if err != nil {
+		mu.Unlock()
+		return nil, err
+	}
+	return func() {
+		unlockDir()
+		mu.Unlock()
+	}, nil
 }
 
 // Auto pushes a just-saved session to every target configured with
-// auto = true, reading config.toml afresh, and logs how each went to log.
+// auto = true that hasn't had it yet, reading config.toml afresh, and logs
+// how each went to log. A session goes out by itself once; sending it
+// again (after a rename, say) is the user's call.
 // It only reads the session, and every failure is logged, never returned:
 // the meeting is already saved, and a push that fails can be redone with
 // `tomoe session publish`. Callers run it in a goroutine of its own so a
@@ -302,7 +336,7 @@ func Auto(ctx context.Context, sessionID string, log io.Writer) {
 		return
 	}
 	r := &Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: NewReceipts(DefaultReceiptDir()), YourName: cfg.Output.YourName}
-	results, err := r.Publish(ctx, sessionID, targets)
+	results, err := r.Publish(ctx, sessionID, targets, false) // once: never again by itself
 	if err != nil {
 		_, _ = fmt.Fprintf(log, "publish: not sending session %s: %v\n", sessionID, err)
 		return

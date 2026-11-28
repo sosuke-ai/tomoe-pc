@@ -11,6 +11,7 @@ interface PublisherView {
   auto: boolean;
   sent_at?: string; // when this session was last sent there
   url?: string;
+  resend_warning?: string; // what sending it there again does
 }
 
 const formats = [
@@ -99,6 +100,12 @@ export default function ExportDialog({ sessionId, onClose }: Props) {
                 </button>
               ))}
             </div>
+            {publishers.some(p => p.resend_warning) && (
+              // Wraps within the dialog rather than widening it.
+              <div style={{ width: 0, minWidth: '100%', fontSize: 11, color: 'var(--text-dim)', marginTop: 6 }}>
+                {publishers.find(p => p.resend_warning)?.resend_warning}
+              </div>
+            )}
             {sendResult && (
               // Wraps within the dialog rather than widening it.
               <div

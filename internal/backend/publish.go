@@ -26,6 +26,9 @@ type PublisherView struct {
 	// never; URL opens that copy when the service gave one.
 	SentAt string `json:"sent_at,omitempty"`
 	URL    string `json:"url,omitempty"`
+	// ResendWarning is what sending the session there again does, when it
+	// was sent there before.
+	ResendWarning string `json:"resend_warning,omitempty"`
 }
 
 // ListPublishers is the publishers set up in config.toml, and whether the
@@ -48,6 +51,7 @@ func (a *App) ListPublishers(sessionID string) ([]PublisherView, error) {
 			if !rec.PublishedAt.IsZero() {
 				v.SentAt = rec.PublishedAt.Format(time.RFC3339)
 			}
+			v.ResendWarning = "Resend: " + ipublish.ReplaceWarning + "."
 		}
 		out = append(out, v)
 	}
@@ -55,7 +59,8 @@ func (a *App) ListPublishers(sessionID string) ([]PublisherView, error) {
 }
 
 // PublishSession sends the session with this id to the publisher named,
-// replacing the copy sent there before, and says how it went.
+// replacing the copy sent there before (the dialog says what that does:
+// ipublish.ReplaceWarning), and says how it went.
 func (a *App) PublishSession(sessionID, name string) (string, error) {
 	a.fixSignals()
 	cfg, err := config.Load(config.Path())
@@ -76,7 +81,7 @@ func (a *App) PublishSession(sessionID, name string) (string, error) {
 		return "", err
 	}
 	r := &ipublish.Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: ipublish.NewReceipts(ipublish.DefaultReceiptDir()), YourName: cfg.Output.YourName}
-	results, err := r.Publish(context.Background(), sessionID, targets)
+	results, err := r.Publish(context.Background(), sessionID, targets, true) // the button is the user asking
 	if err != nil {
 		return "", err
 	}

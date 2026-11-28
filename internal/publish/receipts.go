@@ -129,8 +129,7 @@ func (r *Receipts) Delete(sessionID, name string) error {
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("deleting receipt: %w", err)
 	}
-	_ = os.Remove(filepath.Dir(path)) // only goes if it is now empty
-	return nil
+	return nil // the session's folder stays: it is what pushes lock
 }
 
 // List is every receipt kept for sessionID, by publisher name.
@@ -159,4 +158,18 @@ func (r *Receipts) List(sessionID string) ([]publish.Receipt, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Publisher < out[j].Publisher })
 	return out, nil
+}
+
+// lockSession takes the lock every Tomoe process takes before pushing
+// sessionID or changing its receipts: an exclusive flock on the session's
+// receipt folder (made if missing).
+func (r *Receipts) lockSession(sessionID string) (unlock func(), err error) {
+	if !validSessionID(sessionID) {
+		return nil, fmt.Errorf("bad session id %q", sessionID)
+	}
+	dir := filepath.Join(r.dir, sessionID)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, fmt.Errorf("creating receipt folder: %w", err)
+	}
+	return lockDir(dir)
 }

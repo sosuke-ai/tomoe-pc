@@ -76,7 +76,7 @@ func TestRunnerPublishKeepsReceiptsAndHandsThemBack(t *testing.T) {
 	r := newRunner(t, savedSession(t, sess), Target{Name: "wiki", Publisher: rec})
 
 	for push := 1; push <= 2; push++ {
-		results, err := r.Publish(context.Background(), sess.ID[:8], r.Targets) // a prefix will do
+		results, err := r.Publish(context.Background(), sess.ID[:8], r.Targets, push == 2) // a prefix will do
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -103,6 +103,18 @@ func TestRunnerPublishKeepsReceiptsAndHandsThemBack(t *testing.T) {
 	if rec.pushes[0].Title != sess.Title || len(rec.pushes[0].Segments) != 4 {
 		t.Errorf("pushed transcript = %+v", rec.pushes[0])
 	}
+
+	// Without replace, a session already sent isn't sent again.
+	results, err := r.Publish(context.Background(), sess.ID, r.Targets, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !errors.Is(results[0].Err, ErrAlreadySent) || len(rec.pushes) != 2 {
+		t.Errorf("a third push without replace: %v, %d pushes", results[0].Err, len(rec.pushes))
+	}
+	if !strings.HasPrefix(Describe(results[0]), "not sent: already sent on ") || !strings.Contains(Describe(results[0]), "(id "+sess.ID+"-copy)") {
+		t.Errorf("Describe = %q", Describe(results[0]))
+	}
 }
 
 func TestRunnerPublishFailures(t *testing.T) {
@@ -110,7 +122,7 @@ func TestRunnerPublishFailures(t *testing.T) {
 	failing := &recorder{fail: errors.New("service down")}
 	r := newRunner(t, savedSession(t, sess), Target{Name: "down", Publisher: failing}, Target{Name: "up", Publisher: &recorder{}})
 
-	results, err := r.Publish(context.Background(), sess.ID, r.Targets)
+	results, err := r.Publish(context.Background(), sess.ID, r.Targets, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,13 +136,13 @@ func TestRunnerPublishFailures(t *testing.T) {
 		t.Errorf("Describe = %q", Describe(results[0]))
 	}
 
-	if _, err := r.Publish(context.Background(), "no-such-session", r.Targets); err == nil {
+	if _, err := r.Publish(context.Background(), "no-such-session", r.Targets, false); err == nil {
 		t.Error("an unknown session should be an error")
 	}
 
 	empty := &session.Session{ID: "1c000000-0000-4000-8000-000000000002", Title: "Quiet", CreatedAt: time.Now()}
 	r2 := newRunner(t, savedSession(t, empty), Target{Name: "wiki", Publisher: &recorder{}})
-	results, err = r2.Publish(context.Background(), empty.ID, r2.Targets)
+	results, err = r2.Publish(context.Background(), empty.ID, r2.Targets, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -143,7 +155,7 @@ func TestRunnerUnpublish(t *testing.T) {
 	sess := syntheticSession()
 	rec := &recorder{}
 	r := newRunner(t, savedSession(t, sess), Target{Name: "wiki", Publisher: rec}, Target{Name: "kept", Publisher: sendOnly{}}, Target{Name: "never", Publisher: &recorder{}})
-	if _, err := r.Publish(context.Background(), sess.ID, r.Targets[:2]); err != nil {
+	if _, err := r.Publish(context.Background(), sess.ID, r.Targets[:2], false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -230,18 +242,12 @@ func TestPushesOfOneSessionToOneTargetTakeTurns(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			_, _ = r.Publish(context.Background(), sess.ID, r.Targets)
+			_, _ = r.Publish(context.Background(), sess.ID, r.Targets, false)
 		}()
 	}
 	wg.Wait()
-	nilPrevs := 0
-	for _, p := range rec.prevs {
-		if p == nil {
-			nilPrevs++
-		}
-	}
-	if nilPrevs != 1 {
-		t.Errorf("%d of 4 concurrent pushes saw no earlier receipt; want only the first", nilPrevs)
+	if len(rec.pushes) != 1 {
+		t.Errorf("4 concurrent pushes sent the session %d times; want once", len(rec.pushes))
 	}
 }
 
@@ -275,6 +281,7 @@ func TestAuto(t *testing.T) {
 
 	log := &syncBuffer{}
 	Auto(context.Background(), sess.ID, log)
+	Auto(context.Background(), sess.ID, log) // saved again: not sent again
 
 	if _, err := os.Stat(ran + "-auto"); err != nil {
 		t.Errorf("the auto publisher didn't run: %v (log %q)", err, log.String())
@@ -286,8 +293,12 @@ func TestAuto(t *testing.T) {
 	if err != nil || kept == nil || kept.ID != "t-auto" {
 		t.Errorf("auto receipt = %+v, %v", kept, err)
 	}
-	if !strings.Contains(log.String(), `publish auto: session `+sess.ID+`: sent "Teams Meeting 2026-11-13 09:30" (id t-auto): uploaded`) {
+	if !strings.Contains(log.String(), `publish auto: session `+sess.ID+`: sent "Teams Meeting 2026-11-13 09:30" (id t-auto): uploaded`) ||
+		!strings.Contains(log.String(), `publish auto: session `+sess.ID+`: not sent: already sent on `) {
 		t.Errorf("log = %q", log.String())
+	}
+	if data, _ := os.ReadFile(ran + "-auto"); strings.Count(string(data), `"action":"publish"`) != 1 {
+		t.Errorf("the auto publisher ran %d times; want once", strings.Count(string(data), `"action":"publish"`))
 	}
 	data, _ := os.ReadFile(filepath.Join(config.SessionDir(), sess.ID, "session.json"))
 	if len(data) == 0 {

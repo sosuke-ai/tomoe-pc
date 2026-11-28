@@ -55,9 +55,6 @@ func TestReceiptsRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := os.Stat(filepath.Join(dir, sid)); !os.IsNotExist(err) {
-		t.Errorf("the session's empty receipt folder should go, stat err = %v", err)
-	}
 	if all, err := r.List(sid); err != nil || len(all) != 0 {
 		t.Errorf("List after deleting all = %+v, %v", all, err)
 	}
@@ -87,5 +84,35 @@ func TestDefaultReceiptDir(t *testing.T) {
 	t.Setenv("HOME", "/home/someone")
 	if got := DefaultReceiptDir(); got != "/home/someone/.local/state/tomoe/published" {
 		t.Errorf("DefaultReceiptDir() = %q", got)
+	}
+}
+
+func TestLockSessionExcludesOtherHolders(t *testing.T) {
+	r := NewReceipts(t.TempDir())
+	const sid = "0b9f6c1e-0000-4000-8000-000000000001"
+	unlock, err := r.lockSession(sid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A second lock opens the folder afresh, as another process would.
+	got := make(chan time.Time)
+	go func() {
+		second, err := r.lockSession(sid)
+		if err != nil {
+			t.Error(err)
+			close(got)
+			return
+		}
+		got <- time.Now()
+		second()
+	}()
+	time.Sleep(200 * time.Millisecond)
+	released := time.Now()
+	unlock()
+	if at, ok := <-got; !ok || at.Before(released) {
+		t.Errorf("the second holder got the lock at %v, before the first let go at %v", at, released)
+	}
+	if _, err := r.lockSession("../x"); err == nil {
+		t.Error("a bad session id should be refused")
 	}
 }

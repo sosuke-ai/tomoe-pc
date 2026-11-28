@@ -23,7 +23,7 @@ interface Window {
         GetSessionList(): Promise<any[]>;
         LoadSession(id: string): Promise<any>;
         ExportSession(id: string, format: string): Promise<string>;
-        ListPublishers(sessionId: string): Promise<{ name: string; auto: boolean; sent_at?: string; url?: string }[]>;
+        ListPublishers(sessionId: string): Promise<{ name: string; auto: boolean; sent_at?: string; url?: string; resend_warning?: string }[]>;
         PublishSession(sessionId: string, name: string): Promise<string>;
         UpdateSession(id: string, title: string, platform: string): Promise<void>;
         DeleteSession(id: string): Promise<void>;

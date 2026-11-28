@@ -90,20 +90,20 @@ func TestSessionPublish(t *testing.T) {
 	ctx := context.Background()
 	var out, logw bytes.Buffer
 
-	if err := publishSessions(ctx, &out, &logw, []string{older}, "", nil, false); err == nil || !strings.Contains(err.Error(), "no publishers are set up") {
+	if err := publishSessions(ctx, &out, &logw, []string{older}, "", nil, false, false); err == nil || !strings.Contains(err.Error(), "no publishers are set up") {
 		t.Fatalf("with nothing set up: %v", err)
 	}
 
 	calls := filepath.Join(t.TempDir(), "calls")
 	setPublishers(t, config.PublishConfig{Name: "mark", Command: []string{fakePlugin(t, calls)}, Settings: map[string]any{"you_name": "Robin Vale"}})
 
-	if err := publishSessions(ctx, &out, &logw, nil, "", nil, false); err == nil {
+	if err := publishSessions(ctx, &out, &logw, nil, "", nil, false, false); err == nil {
 		t.Error("no sessions named should be an error")
 	}
 
 	// One publisher set up: --to isn't needed; a prefix names the session.
 	out.Reset()
-	if err := publishSessions(ctx, &out, &logw, []string{older[:6]}, "", nil, false); err != nil {
+	if err := publishSessions(ctx, &out, &logw, []string{older[:6]}, "", nil, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); got != `mark: sent "Retro" (id remote-1): uploaded`+"\n" {
@@ -117,21 +117,45 @@ func TestSessionPublish(t *testing.T) {
 		t.Errorf("receipt = %+v", kept)
 	}
 
-	// --since sends every session from then on; the second push of the
-	// older one carries its receipt.
+	// Sent already: named again without --replace, it isn't sent, and says
+	// what replacing would do.
 	out.Reset()
-	if err := publishSessions(ctx, &out, &logw, []string{older}, "2026-11-10", []string{"mark"}, false); err != nil {
-		t.Fatal(err)
+	err := publishSessions(ctx, &out, &logw, []string{older}, "", nil, false, false)
+	if err == nil || err.Error() != "1 already sent; nothing was replaced" {
+		t.Errorf("a named session sent before, no --replace: %v", err)
+	}
+	if !strings.Contains(out.String(), "mark: not sent: already sent on ") || !strings.Contains(out.String(), "Add --replace to send again; "+ipublish.ReplaceWarning) {
+		t.Errorf("output = %q", out.String())
+	}
+	if reqs := requestsIn(t, calls); len(reqs) != 1 {
+		t.Errorf("%d requests; the session sent before went again", len(reqs))
+	}
+
+	// --since sends what it finds that wasn't sent, skipping the rest
+	// without an error.
+	out.Reset()
+	if err := publishSessions(ctx, &out, &logw, nil, "2026-11-01", []string{"mark"}, false, false); err != nil {
+		t.Fatalf("--since with one session sent before: %v", err)
 	}
 	reqs = requestsIn(t, calls)
-	if len(reqs) != 3 || reqs[1].Transcript.SessionID != older || reqs[1].Previous == nil || reqs[2].Transcript.SessionID != newer {
+	if len(reqs) != 2 || reqs[1].Transcript.SessionID != newer {
 		t.Errorf("after --since: %d requests: %+v", len(reqs), reqs)
 	}
 
-	if err := publishSessions(ctx, &out, &logw, []string{older}, "last tuesday", nil, false); err == nil {
+	// --replace sends it again, with the earlier receipt.
+	out.Reset()
+	if err := publishSessions(ctx, &out, &logw, []string{older}, "", nil, false, true); err != nil {
+		t.Fatal(err)
+	}
+	reqs = requestsIn(t, calls)
+	if len(reqs) != 3 || reqs[2].Transcript.SessionID != older || reqs[2].Previous == nil || reqs[2].Previous.ID != "remote-1" {
+		t.Errorf("after --replace: %d requests: %+v", len(reqs), reqs)
+	}
+
+	if err := publishSessions(ctx, &out, &logw, []string{older}, "last tuesday", nil, false, false); err == nil {
 		t.Error("a bad --since should be an error")
 	}
-	if err := publishSessions(ctx, &out, &logw, []string{older}, "", []string{"wiki"}, false); err == nil || !strings.Contains(err.Error(), `"wiki"`) {
+	if err := publishSessions(ctx, &out, &logw, []string{older}, "", []string{"wiki"}, false, false); err == nil || !strings.Contains(err.Error(), `"wiki"`) {
 		t.Errorf("an unknown --to: %v", err)
 	}
 }
@@ -141,7 +165,7 @@ func TestSessionPublishDryRunSendsNothing(t *testing.T) {
 	calls := filepath.Join(t.TempDir(), "calls")
 	setPublishers(t, config.PublishConfig{Name: "mark", Command: []string{fakePlugin(t, calls)}})
 	var out, logw bytes.Buffer
-	if err := publishSessions(context.Background(), &out, &logw, []string{older}, "", nil, true); err != nil {
+	if err := publishSessions(context.Background(), &out, &logw, []string{older}, "", nil, true, false); err != nil {
 		t.Fatal(err)
 	}
 	if reqs := requestsIn(t, calls); len(reqs) != 0 {
@@ -162,10 +186,10 @@ func TestSessionPublishSeveralPublishers(t *testing.T) {
 	plugin := fakePlugin(t, calls)
 	setPublishers(t, config.PublishConfig{Name: "mark", Command: []string{plugin}}, config.PublishConfig{Name: "wiki", Command: []string{plugin}})
 	var out, logw bytes.Buffer
-	if err := publishSessions(context.Background(), &out, &logw, []string{older}, "", nil, false); err == nil || !strings.Contains(err.Error(), "pick with --to") {
+	if err := publishSessions(context.Background(), &out, &logw, []string{older}, "", nil, false, false); err == nil || !strings.Contains(err.Error(), "pick with --to") {
 		t.Errorf("several publishers and no --to: %v", err)
 	}
-	if err := publishSessions(context.Background(), &out, &logw, []string{older}, "", []string{"wiki"}, false); err != nil {
+	if err := publishSessions(context.Background(), &out, &logw, []string{older}, "", []string{"wiki"}, false, false); err != nil {
 		t.Fatal(err)
 	}
 	if reqs := requestsIn(t, calls); len(reqs) != 1 || reqs[0].Publisher != "wiki" {
@@ -181,7 +205,7 @@ func TestSessionPublishReportsFailure(t *testing.T) {
 	}
 	setPublishers(t, config.PublishConfig{Name: "mark", Command: []string{bad}})
 	var out, logw bytes.Buffer
-	err := publishSessions(context.Background(), &out, &logw, []string{older}, "", nil, false)
+	err := publishSessions(context.Background(), &out, &logw, []string{older}, "", nil, false, false)
 	if err == nil || err.Error() != "1 of 1 failed" {
 		t.Errorf("err = %v", err)
 	}
@@ -199,12 +223,12 @@ func TestSessionUnpublish(t *testing.T) {
 	setPublishers(t, config.PublishConfig{Name: "mark", Command: []string{fakePlugin(t, calls)}})
 	var out, logw bytes.Buffer
 	ctx := context.Background()
-	if err := publishSessions(ctx, &out, &logw, []string{older}, "", nil, false); err != nil {
+	if err := publishSessions(ctx, &out, &logw, []string{older}, "", nil, false, false); err != nil {
 		t.Fatal(err)
 	}
 
 	out.Reset()
-	if err := unpublishSessions(ctx, &out, &logw, []string{older, newer}, nil); err != nil {
+	if err := unpublishSessions(ctx, &out, &logw, []string{older, newer}, "", nil); err != nil {
 		t.Fatal(err)
 	}
 	if got := out.String(); got != "mark: deleted \"Retro\" (id remote-1)\n"+newer+": not sent anywhere\n" {
