@@ -1,0 +1,177 @@
+name: Build
+
+# The distributable builds, callable from ci.yml (every push) and
+# release.yml (tags). Artifact names are stable; release.yml relies on them:
+#   Tomoe-macos-arm64   -> Tomoe-macos-arm64.zip     (Tomoe.app, ad-hoc signed)
+#   tomoe-linux-x86_64  -> tomoe-linux-x86_64.tar.gz (tomoe, tomoe-gui, lib/)
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Version baked into the binaries and Info.plist, e.g. 1.2.0; empty uses git describe"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  # Linux tarball for testers: tomoe + tomoe-gui with the sherpa-onnx and
+  # ONNX Runtime libraries they link, found via $ORIGIN/lib.
+  package-linux:
+    runs-on: ubuntu-24.04
+    env:
+      TOMOE_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config patchelf \
+            libx11-dev libxtst-dev libxkbcommon-dev \
+            libasound-dev portaudio19-dev libportaudio2 libpulse-dev \
+            libwebkit2gtk-4.1-dev libappindicator3-dev libgtk-3-dev
+
+      - name: Build tarball
+        run: make package-linux ${TOMOE_VERSION:+VERSION="$TOMOE_VERSION"}
+
+      - name: Smoke test the unpacked tarball
+        run: |
+          set -euo pipefail
+          work=$(mktemp -d)
+          tar -C "$work" -xzf dist/tomoe-linux-x86_64.tar.gz
+          pkg="$work/tomoe-linux-x86_64"
+          ls -lR "$pkg"
+          for bin in tomoe tomoe-gui; do
+            echo "== $bin"
+            readelf -d "$pkg/$bin" | grep -E 'NEEDED|RUNPATH|RPATH'
+            ldd "$pkg/$bin" | tee "$work/ldd.txt" | grep -E 'sherpa|onnx|not found'
+            if grep -q 'not found' "$work/ldd.txt"; then echo "PROBLEM: unresolved library"; exit 1; fi
+            if grep -E 'sherpa|onnx' "$work/ldd.txt" | grep -v "$pkg/lib/"; then echo "PROBLEM: library loaded from outside the tarball"; exit 1; fi
+          done
+          export XDG_CONFIG_HOME="$work/config" XDG_DATA_HOME="$work/data"
+          "$pkg/tomoe" version
+          if [ -n "$TOMOE_VERSION" ]; then "$pkg/tomoe" version | grep -qF "$TOMOE_VERSION"; fi
+          "$pkg/tomoe" --help
+          "$pkg/tomoe" model status || echo "(exit $?: expected, no models)"
+
+      - name: Upload tarball
+        uses: actions/upload-artifact@v4
+        with:
+          name: tomoe-linux-x86_64
+          path: dist/tomoe-linux-x86_64.tar.gz
+          if-no-files-found: error
+          compression-level: 0
+
+  # The tester's Tomoe.app: built, every dylib bundled plus an ffmpeg, ad-hoc
+  # signed (no keychain identity on CI), checked, smoke-run, zipped with ditto.
+  # macos-15 is Apple silicon (arm64). The old macos-14 label stopped being
+  # served once GitHub retired that runner image: jobs asking for it fail in
+  # 0s with "The configuration 'macos-14-arm64-us-default' is not supported".
+  package-macos:
+    runs-on: macos-15
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "14.0"
+      TOMOE_VERSION: ${{ inputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Toolchain
+        run: |
+          sw_vers
+          uname -m
+          xcodebuild -version
+          go version
+          node --version
+
+      - name: Cache bundled ffmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg
+          key: ffmpeg-macos-arm64-${{ hashFiles('scripts/ci/build-ffmpeg-macos.sh') }}
+
+      - name: Build bundled ffmpeg (LGPL, from the release tarball)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: scripts/ci/build-ffmpeg-macos.sh build/ffmpeg
+
+      - name: Build Tomoe.app and zip it
+        run: make zip-mac CODESIGN_IDENTITY=- BUNDLE_FFMPEG=build/ffmpeg/ffmpeg ${TOMOE_VERSION:+VERSION="$TOMOE_VERSION"}
+
+      - name: Check bundle (otool -L, rpaths, codesign -dv)
+        env:
+          EXPECT_VERSION: ${{ inputs.version }}
+        run: scripts/ci/check-macos-bundle.sh build/darwin/Tomoe.app
+
+      - name: Smoke test the CLI from the unzipped bundle
+        timeout-minutes: 5
+        run: scripts/ci/smoke-macos-bundle.sh dist/Tomoe-macos-arm64.zip cli
+
+      - name: Upload Tomoe.app zip
+        uses: actions/upload-artifact@v4
+        with:
+          name: Tomoe-macos-arm64
+          path: dist/Tomoe-macos-arm64.zip
+          if-no-files-found: error
+          compression-level: 0
+
+  # Runs the uploaded zip itself on a fresh runner: the GUI starts and stays
+  # up, and the CLI transcribes speech from `say` with the bundled ffmpeg.
+  e2e-macos:
+    needs: package-macos
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Tomoe.app zip
+        uses: actions/download-artifact@v4
+        with:
+          name: Tomoe-macos-arm64
+          path: dist
+
+      - name: Cache transcription models
+        uses: actions/cache@v4
+        with:
+          path: build/model-cache
+          key: tomoe-e2e-models-v1
+
+      - name: Transcribe speech with the bundled CLI and ffmpeg
+        timeout-minutes: 15
+        env:
+          MODEL_CACHE: ${{ github.workspace }}/build/model-cache
+        run: scripts/ci/smoke-macos-bundle.sh dist/Tomoe-macos-arm64.zip e2e
+
+      - name: Launch the GUI
+        if: success() || failure()
+        timeout-minutes: 5
+        run: scripts/ci/smoke-macos-bundle.sh dist/Tomoe-macos-arm64.zip gui

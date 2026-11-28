@@ -1,0 +1,209 @@
+name: Release
+
+# Builds Tomoe for macOS (Apple silicon) and Linux (x86_64), puts the Mark
+# transcript plug-in (tomoe-mark) inside each, and publishes a GitHub Release
+# with the zip, the tarball, both plug-in binaries and SHA256SUMS.
+#
+#   git tag v1.2.0 && git push origin v1.2.0   -> build + publish release v1.2.0
+#   Actions -> Release -> Run workflow          -> build only ("artifacts only",
+#                                                  the default): everything lands
+#                                                  in the run's tomoe-release artifact
+# Running it from a tag with "artifacts only" unticked publishes that tag.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      artifacts_only:
+        description: "Artifacts only: build and upload everything to this run, publish no release"
+        type: boolean
+        default: true
+      version:
+        description: "Version to bake in when not running from a tag, e.g. 1.2.0-rc1; empty uses git describe"
+        type: string
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      publish: ${{ steps.v.outputs.publish }}
+    steps:
+      - id: v
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+          INPUT_VERSION: ${{ inputs.version }}
+          ARTIFACTS_ONLY: ${{ inputs.artifacts_only }}
+        run: |
+          set -euo pipefail
+          if [ "$REF_TYPE" = tag ]; then
+            version=${REF_NAME#v}
+          else
+            version=$INPUT_VERSION
+          fi
+          # Only a tag is ever published; a dispatch publishes only when run
+          # from a tag with "artifacts only" unticked (a tag push has no inputs).
+          publish=false
+          if [ "$REF_TYPE" = tag ] && [ "$ARTIFACTS_ONLY" != true ]; then publish=true; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+          echo "version='$version' publish=$publish"
+
+  build:
+    needs: version
+    uses: ./.github/workflows/build.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
+
+  # TODO: plugins.yml comes from the transcript-plugins branch and only exists
+  # once that branch and build/mac-test are both merged; until then this job
+  # (and so the whole release) fails at startup. It must upload the artifacts
+  # tomoe-mark-linux-x86_64 and tomoe-mark-macos-arm64, each holding the one
+  # tomoe-mark executable. Pass the version too if plugins.yml takes one.
+  plugins:
+    needs: version
+    uses: ./.github/workflows/plugins.yml
+
+  # Tomoe.app with tomoe-mark at Contents/MacOS/plugins/tomoe-mark, re-signed
+  # (ad-hoc, as build.yml signs it) and re-checked.
+  assemble-macos:
+    needs: [build, plugins]
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Tomoe.app and tomoe-mark
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{Tomoe-macos-arm64,tomoe-mark-macos-arm64}"
+          path: in
+
+      - name: Add tomoe-mark to Tomoe.app and re-sign
+        run: |
+          set -euo pipefail
+          mark=$(scripts/ci/single-file.sh in/tomoe-mark-macos-arm64)
+          mkdir -p work out
+          ditto -x -k in/Tomoe-macos-arm64/Tomoe-macos-arm64.zip work
+          app=work/Tomoe.app
+          mkdir -p "$app/Contents/MacOS/plugins"
+          install -m 755 "$mark" "$app/Contents/MacOS/plugins/tomoe-mark"
+          codesign --sign - --force "$app/Contents/MacOS/plugins/tomoe-mark"
+          codesign --sign - --force --deep "$app"
+          codesign --verify --deep --strict "$app"
+          scripts/ci/check-macos-bundle.sh "$app"
+          ditto -c -k --keepParent "$app" out/Tomoe-macos-arm64.zip
+          cp "$mark" out/tomoe-mark-macos-arm64
+          chmod 755 out/tomoe-mark-macos-arm64
+
+      - name: Smoke test the CLI from the new zip
+        run: scripts/ci/smoke-macos-bundle.sh out/Tomoe-macos-arm64.zip cli
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: out/
+          if-no-files-found: error
+          compression-level: 0
+
+  # The Linux tarball with tomoe-mark under plugins/.
+  assemble-linux:
+    needs: [build, plugins]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download tarball and tomoe-mark
+        uses: actions/download-artifact@v4
+        with:
+          pattern: "{tomoe-linux-x86_64,tomoe-mark-linux-x86_64}"
+          path: in
+
+      - name: Add tomoe-mark to the tarball
+        run: |
+          set -euo pipefail
+          mark=$(scripts/ci/single-file.sh in/tomoe-mark-linux-x86_64)
+          mkdir -p work out
+          tar -C work -xzf in/tomoe-linux-x86_64/tomoe-linux-x86_64.tar.gz
+          mkdir -p work/tomoe-linux-x86_64/plugins
+          install -m 755 "$mark" work/tomoe-linux-x86_64/plugins/tomoe-mark
+          tar -C work -czf out/tomoe-linux-x86_64.tar.gz tomoe-linux-x86_64
+          tar -tzvf out/tomoe-linux-x86_64.tar.gz
+          install -m 755 "$mark" out/tomoe-mark-linux-x86_64
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: out/
+          if-no-files-found: error
+          compression-level: 0
+
+  # Every release file plus SHA256SUMS in one artifact, in both modes, so an
+  # "artifacts only" run hands over exactly what a release would publish.
+  checksums:
+    needs: [assemble-macos, assemble-linux]
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          pattern: release-*
+          path: release
+          merge-multiple: true
+
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: |
+          sha256sum Tomoe-macos-arm64.zip tomoe-linux-x86_64.tar.gz \
+            tomoe-mark-macos-arm64 tomoe-mark-linux-x86_64 > SHA256SUMS
+          cat SHA256SUMS
+          ls -l
+
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: tomoe-release
+          path: release/
+          if-no-files-found: error
+          compression-level: 0
+
+  publish:
+    needs: [version, checksums]
+    if: needs.version.outputs.publish == 'true'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download
+        uses: actions/download-artifact@v4
+        with:
+          name: tomoe-release
+          path: release
+
+      - name: Create the GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          sha256sum -c SHA256SUMS
+          prerelease=()
+          case "$TAG" in *-*) prerelease=(--prerelease) ;; esac
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag \
+            --title "Tomoe $TAG" --generate-notes "${prerelease[@]}" \
+            Tomoe-macos-arm64.zip tomoe-linux-x86_64.tar.gz \
+            tomoe-mark-macos-arm64 tomoe-mark-linux-x86_64 SHA256SUMS

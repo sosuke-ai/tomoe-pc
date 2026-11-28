@@ -4,7 +4,7 @@
 # links is either part of macOS or shipped in Contents/Frameworks, and no
 # load path points back at the build machine (the Go module cache, Homebrew).
 #
-# Usage: scripts/ci/check-macos-bundle.sh build/darwin/Tomoe.app
+# Usage: [EXPECT_VERSION=1.2.0] scripts/ci/check-macos-bundle.sh build/darwin/Tomoe.app
 set -euo pipefail
 
 app=${1:?usage: $0 path/to/Tomoe.app}
@@ -26,6 +26,11 @@ for key in CFBundleExecutable CFBundleIdentifier LSMinimumSystemVersion \
 	/usr/libexec/PlistBuddy -c "Print :$key" "$contents/Info.plist" >/dev/null 2>&1 ||
 		problem "Info.plist has no $key"
 done
+if [ -n "${EXPECT_VERSION:-}" ]; then
+	got=$(/usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" "$contents/Info.plist")
+	[ "$got" = "$EXPECT_VERSION" ] || problem "Info.plist version is $got, want $EXPECT_VERSION"
+	"$contents/MacOS/tomoe" version | grep -qF "$EXPECT_VERSION" || problem "tomoe version doesn't say $EXPECT_VERSION"
+fi
 exe=$(/usr/libexec/PlistBuddy -c "Print :CFBundleExecutable" "$contents/Info.plist")
 [ -x "$contents/MacOS/$exe" ] || problem "CFBundleExecutable $exe is not in Contents/MacOS"
 

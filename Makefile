@@ -142,7 +142,7 @@ package: build ## Create release tarball
 	mkdir -p dist
 	tar czf dist/$(BINARY)-linux-amd64.tar.gz $(BINARY) $(wildcard $(GUI_BINARY)) README.md LICENSE docs/
 
-LINUX_PKG := dist/$(BINARY)-linux-amd64
+LINUX_PKG := dist/$(BINARY)-linux-x86_64
 
 package-linux: build ## Self-contained Linux tarball: binaries + the sherpa-onnx/ONNX Runtime libraries they link, found via $ORIGIN/lib (needs patchelf)
 	rm -rf $(LINUX_PKG) $(LINUX_PKG).tar.gz
