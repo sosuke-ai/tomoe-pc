@@ -2,6 +2,11 @@
 
 The Linux desktop client for the [Tomoe](https://github.com/sosuke-ai/tomoe) system — a local-first speech-to-text suite. Captures microphone and system audio, transcribes locally using NVIDIA Parakeet TDT 0.6B v3 (INT8, 25 languages) via sherpa-onnx, and delivers text to clipboard or a live GUI transcript with speaker identification.
 
+## Install
+
+Prebuilt builds for macOS (Apple silicon) and Linux: see [docs/install.md](docs/install.md).
+To build from source, see [Quick Start](#quick-start).
+
 ## Features
 
 - **CLI dictation mode** — global hotkey triggers mic capture, transcribes speech, pastes result into the focused window (detects terminals for Ctrl+Shift+V)
