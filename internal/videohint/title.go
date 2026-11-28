@@ -1,23 +1,9 @@
 package videohint
 
-import "strings"
+import (
+	"strings"
 
-// Window titles the meeting app adds around a meeting's name, removed
-// before the name is used.
-var (
-	meetingTitlePrefixes = []string{"Meeting join |", "Meeting compact view |"}
-	meetingTitleSuffixes = []string{"| Microsoft Teams", "| Pinned window"}
-)
-
-// Window titles that aren't a meeting: the app's other screens and
-// helper windows. notMeetingTitles must match the whole (cleaned) title,
-// notMeetingTitlePrefixes its start; both ignore case.
-var (
-	notMeetingTitles = []string{
-		"Calendar", "Sharing Indicator", "Microsoft Teams", "teams.microsoft.com/v2/",
-		"Zoom Meeting", "Zoom Workplace", "Zoom",
-	}
-	notMeetingTitlePrefixes = []string{"Calendar |", "Chat |", "Search |"}
+	"github.com/sosuke-ai/tomoe-pc/internal/meetingtitle"
 )
 
 // meetingNameFromWindow is the meeting a look's window is titled for,
@@ -37,34 +23,7 @@ func meetingNameFromWindow(window string) string {
 	if !strings.Contains(app, "teams") && !strings.Contains(app, "zoom") {
 		return ""
 	}
-	t := strings.TrimSpace(title)
-	for changed := true; changed; {
-		changed = false
-		for _, p := range meetingTitlePrefixes {
-			if len(t) >= len(p) && strings.EqualFold(t[:len(p)], p) {
-				t, changed = strings.TrimSpace(t[len(p):]), true
-			}
-		}
-		for _, s := range meetingTitleSuffixes {
-			if len(t) >= len(s) && strings.EqualFold(t[len(t)-len(s):], s) {
-				t, changed = strings.TrimSpace(t[:len(t)-len(s)]), true
-			}
-		}
-	}
-	if t == "" {
-		return ""
-	}
-	for _, n := range notMeetingTitles {
-		if strings.EqualFold(t, n) {
-			return ""
-		}
-	}
-	for _, p := range notMeetingTitlePrefixes {
-		if len(t) >= len(p) && strings.EqualFold(t[:len(p)], p) {
-			return ""
-		}
-	}
-	return t
+	return meetingtitle.Clean(title)
 }
 
 // MeetingTitle is the meeting's name as its window was titled in most of
