@@ -47,7 +47,9 @@ Upstream PR #3 makes merging similar speakers deterministic.
   finely, so its people come out as separate speakers
   (`diarize_room_split`; 94.7 → 98.1% speakers right on a labelled room
   meeting);
-- voice profiles (opt-in, `voice_profiles`): each person's voice learnt
+- voice profiles (opt-in, `voice_recognition = 'local'`, formerly
+  `voice_profiles`; a plug-in engine behind the public `voiceid` seam, see
+  `voice-recognition.md`): each person's voice learnt
   from meetings where their own tile was lit or the user named them, and
   used to name voices the meeting window can't; a Voices page to play,
   name, merge and forget them (on a labelled room meeting, lines named

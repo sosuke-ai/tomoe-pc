@@ -76,8 +76,9 @@ tomoe model status                    # Show model info + integrity check
 tomoe session list                    # List all saved sessions
 tomoe session re-transcribe <id>      # Re-process a session's audio (re-identify speakers, keep their fingerprints)
 tomoe session replay <id>             # Compare the default pipeline with your config on a session's audio
-tomoe session teams-align <id> <file.vtt> --apply  # Name a meeting's speakers from its Teams transcript; teaches voice profiles
+tomoe session teams-align <id> <file.vtt> --apply  # Name a meeting's speakers from its Teams transcript; teaches voice recognition if it's on
 tomoe tune <id> --ref <transcript>    # Find the best speaker-naming settings from a session recorded for tuning
+tomoe voices learn | list             # Voice recognition (when on): learn voices from saved meetings, list who's known
 tomoe devices                         # List audio input devices
 tomoe config                          # Print current config
 ```
@@ -139,6 +140,7 @@ speaker_model = 'auto'             # voice model: 'auto' (English-trained for En
 diarize_during_meeting = true      # work out who spoke when while recording; false = the previous pass after the meeting
 diarize_stride = 2                 # with it on: fingerprint every Nth analysis window; sets CPU use during the call (higher = less)
 diarize_recluster = 10             # with it on: seconds between label updates
+voice_recognition = ''             # recognize people by voice across meetings: '' = off (names come only from the meeting itself), 'local' = voice profiles kept on this computer (docs/voice-recognition.md); voice_profiles = true is the older 'local'
 video_hint_window = ''             # macOS: window to read speakers from: '' = Teams meeting, 'none' = off, or an app's name (frames kept for a future rule)
 video_hint_learn_interval = 1.0    # macOS: seconds between looks at the meeting window while a speaker needs naming (0.35 = the old rate)
 video_hint_check_interval = 1.0    # macOS: seconds between looks once everyone speaking has a name
@@ -241,6 +243,7 @@ Monitor Capturer → StreamCapturer → VAD → Transcribe(lang) → Embed → C
 | `~/.config/tomoe/config.toml` | Configuration |
 | `~/.local/share/tomoe/models/` | ONNX models |
 | `~/.local/share/tomoe/sessions/` | Saved sessions (JSON + M4A) |
+| `~/.local/share/tomoe/voices/` | Voice profiles (only with `voice_recognition = 'local'`; fingerprints, no audio) |
 | `~/.local/share/tomoe/lib/` | GPU libraries (if installed) |
 
 ## Session Backup

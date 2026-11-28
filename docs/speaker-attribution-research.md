@@ -1008,7 +1008,9 @@ names starting "Room", missed rooms named like "Harbour Zoom Room").
 Splitting tells the room's people apart but can't name them: the room's
 tile is all the window shows.
 
-**Voice profiles** (`voice_profiles`, off by default). A profile is a
+**Voice profiles** (`voice_profiles`, off by default; since 2026-11-28 the
+built-in engine behind the voice recognition seam, `voice_recognition =
+'local'`, see `voice-recognition.md`). A profile is a
 person's voice fingerprint (the sum of their L2-normalized fingerprints)
 learnt from strong evidence only: fingerprints with at least 80% of their
 speech under the person's own lit tile, and speakers the user named. A
