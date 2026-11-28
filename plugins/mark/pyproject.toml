@@ -1,0 +1,32 @@
+[build-system]
+requires = ["setuptools>=77.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "tomoe-mark"
+version = "0.1.0"
+description = "Tomoe plug-in that sends a meeting's transcript to Mark (Optimizely Opal)"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "GPL-3.0-or-later"
+dependencies = [
+    # client.transcripts arrived in 0.13.0; 0.14.0 is the release tested.
+    "opal-agent-sdk>=0.14.0,<0.15",
+]
+
+[project.optional-dependencies]
+test = ["pytest>=8"]
+
+[project.scripts]
+tomoe-mark = "tomoe_mark.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
