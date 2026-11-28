@@ -22,13 +22,27 @@ import (
 var fallbackDirs = []string{"/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"}
 
 // Find returns the path to the named tool: from PATH if it's there,
-// otherwise from the first fallback directory that has it as an
-// executable file.
+// otherwise from the directory Tomoe's own executable is in (a Tomoe.app
+// can ship its own ffmpeg in Contents/MacOS, so a Mac without Homebrew
+// still saves audio), otherwise from the first fallback directory that
+// has it as an executable file.
 func Find(name string) (string, error) {
 	if path, err := exec.LookPath(name); err == nil {
 		return path, nil
 	}
-	return findIn(name, fallbackDirs)
+	return findIn(name, searchDirs())
+}
+
+// searchDirs is the executable's own directory followed by fallbackDirs.
+func searchDirs() []string {
+	exe, err := os.Executable()
+	if err != nil {
+		return fallbackDirs
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	return append([]string{filepath.Dir(exe)}, fallbackDirs...)
 }
 
 func findIn(name string, dirs []string) (string, error) {

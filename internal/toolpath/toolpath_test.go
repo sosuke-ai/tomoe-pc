@@ -54,3 +54,17 @@ func TestFind_FallsBackWhenNotOnPath(t *testing.T) {
 		t.Fatalf("Find = %q, %v", got, err)
 	}
 }
+
+func TestSearchDirs_ExecutableDirFirst(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Skip(err)
+	}
+	if resolved, err := filepath.EvalSymlinks(exe); err == nil {
+		exe = resolved
+	}
+	dirs := searchDirs()
+	if len(dirs) != len(fallbackDirs)+1 || dirs[0] != filepath.Dir(exe) {
+		t.Fatalf("searchDirs = %v; want %s then %v", dirs, filepath.Dir(exe), fallbackDirs)
+	}
+}

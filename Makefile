@@ -15,6 +15,10 @@ TOMOE_LIB    := $(HOME)/.local/share/tomoe/lib
 APP_NAME         := Tomoe
 APP_BUNDLE       := build/darwin/$(APP_NAME).app
 APP_ZIP          := dist/$(APP_NAME)-macos-arm64.zip
+# Optional ffmpeg to ship in the bundle, so a Mac without Homebrew still
+# saves meeting audio (scripts/ci/build-ffmpeg-macos.sh builds one, with its
+# license as ffmpeg-LICENSE.txt beside it). Empty: rely on Homebrew's.
+BUNDLE_FFMPEG    ?=
 APPLICATIONS_DIR := /Applications
 # A stable local identity, not ad-hoc (`codesign --sign -`): ad-hoc
 # signatures have no consistent identity across rebuilds, and macOS
@@ -201,6 +205,12 @@ endif
 	# a Dock-launched app has no way to find one on PATH, and diarization
 	# is silently skipped.
 	cp $(BINARY) $(APP_BUNDLE)/Contents/MacOS/$(BINARY)
+	# toolpath.Find looks for ffmpeg next to the executable too.
+	@if [ -n "$(BUNDLE_FFMPEG)" ]; then \
+		install -m 755 "$(BUNDLE_FFMPEG)" $(APP_BUNDLE)/Contents/MacOS/ffmpeg; \
+		lic="$$(dirname "$(BUNDLE_FFMPEG)")/ffmpeg-LICENSE.txt"; \
+		if [ -f "$$lic" ]; then install -m 644 "$$lic" $(APP_BUNDLE)/Contents/Resources/; fi; \
+	fi
 	# Bundle the native libraries the binaries load via @rpath (sherpa-onnx
 	# and ONNX Runtime, otherwise found in the Go module cache, which only
 	# exists on the build machine) and point the binaries at the bundled
@@ -219,9 +229,11 @@ endif
 	done
 	sed 's/__VERSION__/$(VERSION)/g' packaging/macos/Info.plist.template > $(APP_BUNDLE)/Contents/Info.plist
 	# Sign inside out: install_name_tool voided the linker's signatures, and
-	# Apple silicon refuses to run unsigned code, so the dylibs and the CLI
-	# get their own signatures before the bundle's seals them.
-	codesign --sign "$(CODESIGN_IDENTITY)" --force $(APP_BUNDLE)/Contents/Frameworks/*.dylib $(APP_BUNDLE)/Contents/MacOS/$(BINARY)
+	# Apple silicon refuses to run unsigned code, so the dylibs and the
+	# helper executables (the CLI, ffmpeg) get their own signatures before
+	# the bundle's seals them.
+	codesign --sign "$(CODESIGN_IDENTITY)" --force $(APP_BUNDLE)/Contents/Frameworks/*.dylib \
+		$$(find $(APP_BUNDLE)/Contents/MacOS -type f ! -name $(GUI_BINARY))
 	codesign --sign "$(CODESIGN_IDENTITY)" --force --deep $(APP_BUNDLE)
 	codesign --verify --deep --strict $(APP_BUNDLE)
 

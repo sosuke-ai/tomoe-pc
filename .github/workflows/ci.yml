@@ -139,8 +139,8 @@ jobs:
         if: success() || failure()
         run: make test
 
-  # The tester's Tomoe.app: built, every dylib bundled, ad-hoc signed (no
-  # keychain identity on CI), checked, smoke-run, zipped with ditto.
+  # The tester's Tomoe.app: built, every dylib bundled plus an ffmpeg, ad-hoc
+  # signed (no keychain identity on CI), checked, smoke-run, zipped with ditto.
   package-macos:
     runs-on: macos-15
     env:
@@ -169,8 +169,19 @@ jobs:
           go version
           node --version
 
+      - name: Cache bundled ffmpeg
+        id: ffmpeg-cache
+        uses: actions/cache@v4
+        with:
+          path: build/ffmpeg
+          key: ffmpeg-macos-arm64-${{ hashFiles('scripts/ci/build-ffmpeg-macos.sh') }}
+
+      - name: Build bundled ffmpeg (LGPL, from the release tarball)
+        if: steps.ffmpeg-cache.outputs.cache-hit != 'true'
+        run: scripts/ci/build-ffmpeg-macos.sh build/ffmpeg
+
       - name: Build Tomoe.app and zip it
-        run: make zip-mac CODESIGN_IDENTITY=-
+        run: make zip-mac CODESIGN_IDENTITY=- BUNDLE_FFMPEG=build/ffmpeg/ffmpeg
 
       - name: Check bundle (otool -L, rpaths, codesign -dv)
         run: scripts/ci/check-macos-bundle.sh build/darwin/Tomoe.app
@@ -187,9 +198,36 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
-      - name: Smoke test the GUI from the unzipped bundle
+  # Runs the uploaded zip itself on a fresh runner: the GUI starts and stays
+  # up, and the CLI transcribes speech from `say` with the bundled ffmpeg.
+  e2e-macos:
+    needs: package-macos
+    runs-on: macos-15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download Tomoe.app zip
+        uses: actions/download-artifact@v4
+        with:
+          name: Tomoe-macos-arm64
+          path: dist
+
+      - name: Cache transcription models
+        uses: actions/cache@v4
+        with:
+          path: build/model-cache
+          key: tomoe-e2e-models-v1
+
+      - name: Transcribe speech with the bundled CLI and ffmpeg
+        timeout-minutes: 15
+        env:
+          MODEL_CACHE: ${{ github.workspace }}/build/model-cache
+        run: scripts/ci/smoke-macos-bundle.sh dist/Tomoe-macos-arm64.zip e2e
+
+      - name: Launch the GUI
+        if: success() || failure()
         timeout-minutes: 5
-        continue-on-error: true
         run: scripts/ci/smoke-macos-bundle.sh dist/Tomoe-macos-arm64.zip gui
 
   lint:
