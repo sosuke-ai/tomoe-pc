@@ -94,11 +94,20 @@ func (e *DefaultEnricher) Enrich(ctx context.Context, in calendar.MatchInput) (*
 	from, to := candidateWindow(in.StartTime, e.scoring.startWindow, e.scoring.endBounded)
 
 	scored := e.listAndScore(ctx, in, from, to)
+	// Stronger evidence than time wins: when the meeting window names
+	// events (by join URL or title), only those are weighed.
+	if named := withEvidence(scored); len(named) > 0 {
+		scored = named
+	}
 	switch len(scored) {
 	case 0:
 		return nil, nil
 	case 1:
-		return matched(scored[0], ReasonOnlyEvent), nil
+		reason := ReasonOnlyEvent
+		if scored[0].evidence != "" {
+			reason = scored[0].evidence
+		}
+		return matched(scored[0], reason), nil
 	}
 	if best := decide(scored, e.scoring.scoreThreshold); best != nil {
 		return matched(*best, fmt.Sprintf("highest score, %d ahead of the next", best.lead)), nil
@@ -114,9 +123,25 @@ func (e *DefaultEnricher) Enrich(ctx context.Context, in calendar.MatchInput) (*
 	return nil, nil
 }
 
-// ReasonOnlyEvent is the MatchReason of a match that was the only
-// plausible event at the recording's time.
-const ReasonOnlyEvent = "only event at that time"
+// MatchReasons of a match that was the only candidate: on time alone, or
+// named by the meeting window (see withEvidence).
+const (
+	ReasonOnlyEvent   = "only event at that time"
+	ReasonJoinURL     = "the meeting window has its join link"
+	ReasonWindowTitle = "the meeting window is titled for it"
+)
+
+// withEvidence are the candidates the meeting window names, by join URL
+// or title.
+func withEvidence(scored []scoredEvent) []scoredEvent {
+	var out []scoredEvent
+	for _, c := range scored {
+		if c.evidence != "" {
+			out = append(out, c)
+		}
+	}
+	return out
+}
 
 // matched is the Event a winning candidate becomes.
 func matched(best scoredEvent, reason string) *calendar.Event {
@@ -211,14 +236,19 @@ func (e *DefaultEnricher) tieBreakYesWinners(ctx context.Context, transcript str
 // candidates and scores them. Provider errors are logged and skipped so a
 // broken feed doesn't fail the whole enrichment.
 //
-// A candidate is an event that is neither cancelled nor all-day, and is
-// plausible: it starts within the start window of the recording, or the
-// recording started while it was on (people join late; a recording started
-// by hand often starts mid-meeting). An event the calendar's owner declined
-// never matches on time alone; it, like any other event, is a candidate on
-// stronger evidence, its join URL in the meeting window's title. The same
-// event from two sources (same event_id, or same title and start) is kept
-// once, at its higher score.
+// A candidate is a meeting-like event (one with a join URL, a platform or
+// at least two people: a subscribed calendar's pool schedule or focus
+// block is not) that is neither cancelled, all-day nor declined by the
+// calendar's owner, and that the recording overlaps enough: the overlap
+// covers half the event or half the recording. (Matching runs once the
+// recording has ended; one with no end yet falls back to its start: the
+// event starts within the start window of it, or was under way.) Events
+// that aren't candidates never match and never stand in another's way.
+// Stronger evidence than time makes a candidate of any event the
+// recording overlaps at all: its join URL in the meeting window's title
+// (even one the owner declined), or a strong likeness between that title
+// and the event's. The same event from two sources (same event_id, or
+// same title and start) is kept once, at its higher score.
 func (e *DefaultEnricher) listAndScore(ctx context.Context, in calendar.MatchInput, from, to time.Time) []scoredEvent {
 	type providerResult struct {
 		provider string
@@ -244,17 +274,19 @@ func (e *DefaultEnricher) listAndScore(ctx context.Context, in calendar.MatchInp
 	var scored []scoredEvent
 	for _, r := range results {
 		for _, ev := range r.events {
-			if !ev.Matchable() {
-				continue // cancelled or all-day: never what was recorded
-			}
-			byURL := scoreURL(ev, in.MeetingURL) > 0
-			if !byURL && (ev.MyResponse == calendar.ResponseDeclined || !plausible(ev, in.StartTime, e.scoring.startWindow)) {
+			ok, evidence := e.candidate(ev, in)
+			if !ok {
 				continue
 			}
-			c := scoredEvent{event: ev, total: score(ev, in, e.scoring), provider: r.provider}
+			c := scoredEvent{event: ev, total: score(ev, in, e.scoring), provider: r.provider, evidence: evidence}
 			if i := sameEvent(scored, ev); i >= 0 {
+				if c.evidence == "" {
+					c.evidence = scored[i].evidence
+				}
 				if c.total > scored[i].total {
 					scored[i] = c
+				} else {
+					scored[i].evidence = c.evidence
 				}
 				continue
 			}
@@ -264,9 +296,49 @@ func (e *DefaultEnricher) listAndScore(ctx context.Context, in calendar.MatchInp
 	return scored
 }
 
-// plausible reports whether ev could be what a recording started at start
-// was: it starts within window of start, or start falls inside it.
-func plausible(ev calendar.Event, start time.Time, window time.Duration) bool {
+// candidate reports whether ev could be the meeting in records (see
+// listAndScore), and, when the meeting window names it, how
+// (ReasonJoinURL, ReasonWindowTitle).
+func (e *DefaultEnricher) candidate(ev calendar.Event, in calendar.MatchInput) (ok bool, evidence string) {
+	if !ev.Matchable() {
+		return false, "" // cancelled or all-day: never what was recorded
+	}
+	ov := overlapOf(ev, in)
+	switch {
+	case scoreURL(ev, in.MeetingURL) > 0:
+		evidence = ReasonJoinURL
+	case meetingLike(ev) && ev.MyResponse != calendar.ResponseDeclined && scoreTitle(ev, in.WindowTitle) >= strongTitle:
+		evidence = ReasonWindowTitle
+	}
+	if evidence != "" {
+		if ov.known {
+			return ov.overlap > 0, evidence
+		}
+		return startPlausible(ev, in.StartTime, e.scoring.startWindow), evidence
+	}
+	if ev.MyResponse == calendar.ResponseDeclined || !meetingLike(ev) {
+		return false, ""
+	}
+	if ov.known {
+		return ov.coverage >= minOverlap || ov.share >= minOverlap, ""
+	}
+	return startPlausible(ev, in.StartTime, e.scoring.startWindow), ""
+}
+
+// minOverlap is how much of the event, or of the recording, their overlap
+// must cover for the event to be a candidate on time alone.
+const minOverlap = 0.5
+
+// meetingLike reports whether ev looks like a meeting rather than a
+// calendar entry nobody joins (a subscribed calendar's schedule, a focus
+// block): it has a join URL, a platform, or at least two people.
+func meetingLike(ev calendar.Event) bool {
+	return ev.MeetingURL != "" || ev.Platform != "" || max(ev.ParticipantCount, len(ev.Participants)) >= 2
+}
+
+// startPlausible is the candidate rule for a recording with no end yet:
+// ev starts within window of start, or start falls inside it.
+func startPlausible(ev calendar.Event, start time.Time, window time.Duration) bool {
 	lag := start.Sub(ev.StartTime)
 	if lag < 0 {
 		lag = -lag

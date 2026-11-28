@@ -154,13 +154,21 @@ Recordings not matched to an event
 
 ## 6. How a meeting is matched
 
-Tomoe looks for the **candidates**: the events from all your sources that
-could be the meeting you recorded. An event is a candidate when:
+Matching runs when a recording is saved, so Tomoe knows when it started
+and ended. It looks for the **candidates**: the events from all your
+sources that could be the meeting you recorded. An event is a candidate
+when all of these hold:
 
-- it isn't cancelled or all-day, and you didn't decline it; and
-- it starts within `match_start_window_minutes` (default 15) of the
-  recording's start, or the recording started while it was on. People
-  join late, and a recording you start by hand often starts mid-meeting.
+- **It looks like a meeting.** It has a join link, a meeting app, or at
+  least two people. Entries nobody joins don't count: a subscribed
+  calendar's pool schedule, a focus block, a reminder. They stay in
+  `tomoe calendar`'s list, but they never match and never get in a
+  meeting's way.
+- **It isn't cancelled or all-day, and you didn't decline it.**
+- **The recording overlaps enough of it.** The overlap must cover at least
+  half the event, or at least half the recording. So a recording that ran
+  a few minutes into the next meeting isn't that meeting. A recording you
+  start by hand mid-meeting still is.
 
 The same event seen in two sources (same id, or same title and start)
 counts once.
@@ -175,9 +183,21 @@ counts once.
   Without Jev there is no match: Tomoe never guesses between overlapping
   events.
 
+**The meeting window can name the meeting.** When Tomoe started a
+recording itself, it notes the meeting window's title. An example is
+"RAG Sync | Microsoft Teams", which Tomoe reads as "RAG Sync". If that
+title is much like an event's, or holds the event's join link, the event
+is a candidate even when the recording overlaps it only a little. Such
+events then come first: when the window names one event, that event is
+the match. This is how two Teams meetings that both start at 09:00 are
+told apart. A title that names no meeting in particular ("Meeting |
+Microsoft Teams") counts for nothing.
+
 | Signal | Points |
 |---|---|
-| Start time: within 2 minutes of the event's start, falling off to 0 at the edge of the window | up to 30 |
+| Start time: within 2 minutes of the event's start, falling off to 0 at `match_start_window_minutes` (default 15) | up to 30 |
+| The meeting window's title is much like the event's (shared words, ignoring case, punctuation, emoji and words like "meeting" or "Teams") | up to 30 |
+| How much of the event the recording covers | up to 20 |
 | The meeting's join link appears in the meeting window's title | 20 |
 | The meeting app Tomoe detected (Teams, Meet, Zoom, ...) is the event's platform or appears in its join link | 10 |
 | Topic adjudication by Jev, if `[calendar.jev]` is on | up to 40 |
@@ -215,8 +235,11 @@ Renaming a meeting in the app always wins, and its event chip stays.
 
 - **No 📅 chip.** Run `tomoe calendar --date <that day>`. It shows whether
   the event was there and whether the recording matched. If the event is
-  there but unmatched, another event probably overlapped it (section 6):
-  rename the meeting, or turn on `[calendar.jev]` to decide by topic.
+  there but unmatched, either another meeting overlapped it, or the
+  recording covered too little of it (section 6). Rename the meeting, or
+  turn on `[calendar.jev]` to decide by topic. A plug-in should send
+  `platform`, `meeting_url` or the attendees, or its events won't look
+  like meetings.
 - **"tomoe-calendar-work isn't installed".** Put the executable where Tomoe
   looks (section 4), make it executable (`chmod +x`), or set `command`.
 - **A plug-in's errors.** They are in the app's or the daemon's output, on
@@ -323,6 +346,10 @@ Field rules:
 - `participant_count` is authoritative when the list is cut short. When it
   is missing, the list's length is used.
 - `platform` is `Teams`, `Meet`, `Zoom`, `Webex`, `Slack` or `""`.
+- An event is only ever matched if it looks like a meeting: it has a
+  `meeting_url`, a `platform`, or a `participant_count` (or participants
+  list) of at least 2. Send other entries too (they are shown), but they
+  never match.
 - The field names are exactly the JSON tags of the public Go types
   `calendar.Event` and `calendar.Participant`
   (`github.com/sosuke-ai/tomoe-pc/calendar`).

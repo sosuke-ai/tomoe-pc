@@ -3,8 +3,10 @@ package calendar
 import (
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/sosuke-ai/tomoe-pc/calendar"
+	"github.com/sosuke-ai/tomoe-pc/internal/meetingtitle"
 )
 
 // scoringConfig captures the tunables passed from CalendarConfig into the
@@ -16,11 +18,14 @@ type scoringConfig struct {
 }
 
 // score returns a 0-100 score for candidate against the session inputs.
-// See docs/calendar-integration-tech-brief.md §6.5 for the rationale.
+// See docs/calendar-integration-tech-brief.md §6.5 and §6.11 for the
+// rationale.
 //
 //	Start-time alignment: up to 30 (full within 2 minutes, then linear falloff to startWindow)
 //	Meeting URL match:    20 (all-or-nothing when a URL substring matches)
-//	Platform hint:        10 (Meet/Teams/Zoom host detected in DESCRIPTION/LOCATION)
+//	Platform hint:        10 (the event's platform, or its join URL's host)
+//	Window title:         up to 30 (the meeting window's title is much like the event's)
+//	Coverage:             up to 20 (how much of the event the recording covers)
 //
 // Jev topic adjudication (Phase 2) adds up to 40 more on top when enabled.
 func score(candidate calendar.Event, in calendar.MatchInput, cfg scoringConfig) int {
@@ -28,6 +33,8 @@ func score(candidate calendar.Event, in calendar.MatchInput, cfg scoringConfig) 
 	total += scoreStartAlignment(candidate.StartTime, in.StartTime, cfg.startWindow)
 	total += scoreURL(candidate, in.MeetingURL)
 	total += scorePlatformHint(candidate, in.Platform)
+	total += scoreTitle(candidate, in.WindowTitle)
+	total += scoreCoverage(candidate, in)
 	if total < 0 {
 		total = 0
 	}
@@ -144,6 +151,9 @@ type scoredEvent struct {
 	total    int
 	provider string
 	lead     int // points ahead of the next candidate (set by decide)
+	// evidence is how the meeting window names the event (ReasonJoinURL,
+	// ReasonWindowTitle), or "".
+	evidence string
 }
 
 // longestMeeting is how long before a recording's start an event may have
@@ -162,4 +172,114 @@ func candidateWindow(sessionStart time.Time, startWindow time.Duration, endBound
 		to = sessionStart.Add(24 * time.Hour) // effectively unbounded for one session
 	}
 	return from, to
+}
+
+// overlap is how a recording and an event overlap in time.
+type overlap struct {
+	known    bool          // the recording's end is known
+	overlap  time.Duration // |[rec start, rec end) ∩ [event start, event end)|
+	coverage float64       // overlap / the event's length
+	share    float64       // overlap / the recording's length
+}
+
+// overlapOf is how the recording in overlaps ev; not known when the
+// recording has no end (or ev no length).
+func overlapOf(ev calendar.Event, in calendar.MatchInput) overlap {
+	if in.EndTime.IsZero() || !in.EndTime.After(in.StartTime) || !ev.EndTime.After(ev.StartTime) {
+		return overlap{}
+	}
+	from, to := in.StartTime, in.EndTime
+	if ev.StartTime.After(from) {
+		from = ev.StartTime
+	}
+	if ev.EndTime.Before(to) {
+		to = ev.EndTime
+	}
+	o := overlap{known: true}
+	if to.After(from) {
+		o.overlap = to.Sub(from)
+	}
+	o.coverage = float64(o.overlap) / float64(ev.EndTime.Sub(ev.StartTime))
+	o.share = float64(o.overlap) / float64(in.EndTime.Sub(in.StartTime))
+	return o
+}
+
+// scoreCoverage is up to 20 points for how much of the event the recording
+// covers; 0 when the recording's end isn't known.
+func scoreCoverage(candidate calendar.Event, in calendar.MatchInput) int {
+	o := overlapOf(candidate, in)
+	if !o.known {
+		return 0
+	}
+	return int(20*o.coverage + 0.5)
+}
+
+// Title likeness: the meeting window's title (cleaned of the app's
+// additions, see meetingtitle.Clean) against the event's, as the overlap
+// of their words (Dice coefficient), case, punctuation and emoji aside,
+// and words that name no meeting in particular ("meeting", "Teams") left
+// out. Under minTitleLikeness it adds nothing; strongTitle points and
+// more (a likeness of two thirds) make an event a candidate on its own.
+const (
+	minTitleLikeness = 0.5
+	strongTitle      = 20
+)
+
+// scoreTitle is up to 30 points for how much the meeting window's title is
+// like the event's; 0 without a window title, or for a weak likeness.
+func scoreTitle(candidate calendar.Event, windowTitle string) int {
+	if windowTitle == "" {
+		return 0
+	}
+	name := meetingtitle.Clean(windowTitle)
+	if name == "" {
+		return 0
+	}
+	l := titleLikeness(name, candidate.Title)
+	if l < minTitleLikeness {
+		return 0
+	}
+	return int(30*l + 0.5)
+}
+
+// titleLikeness is the Dice coefficient of a and b's words (see
+// titleWords): 1 for the same words, 0 for none in common.
+func titleLikeness(a, b string) float64 {
+	wa, wb := titleWords(a), titleWords(b)
+	if len(wa) == 0 || len(wb) == 0 {
+		return 0
+	}
+	common := 0
+	for w := range wa {
+		if wb[w] {
+			common++
+		}
+	}
+	return 2 * float64(common) / float64(len(wa)+len(wb))
+}
+
+// genericWords name no meeting in particular.
+var genericWords = map[string]bool{
+	"meeting": true, "meetings": true, "call": true, "calls": true, "microsoft": true, "teams": true,
+	"zoom": true, "google": true, "meet": true, "webex": true, "slack": true, "huddle": true, "chat": true,
+	"the": true, "a": true, "an": true, "and": true, "or": true, "of": true, "for": true, "with": true,
+	"to": true, "on": true, "in": true, "at": true, "re": true, "fw": true, "fwd": true,
+}
+
+// titleWords are a title's distinct words, lower-cased, without
+// punctuation, symbols (emoji) or genericWords.
+func titleWords(title string) map[string]bool {
+	cleaned := strings.Map(func(r rune) rune {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) {
+			return unicode.ToLower(r)
+		}
+		return ' '
+	}, title)
+	words := map[string]bool{}
+	for _, w := range strings.Fields(cleaned) {
+		if !genericWords[w] {
+			words[w] = true
+		}
+	}
+	return words
 }

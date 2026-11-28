@@ -155,8 +155,8 @@ record_for_tuning = false          # record meetings at full detail for `tomoe t
 
 [calendar]                         # name meetings after their calendar events (docs/calendar.md); off by default
 enabled = false
-match_start_window_minutes = 15    # how far from an event's start a recording may start (it also matches an event already under way)
-match_score_threshold = 40         # only when several events are candidates; a lone candidate always matches
+match_start_window_minutes = 15    # how far from an event's start a recording's start still scores
+match_score_threshold = 40         # only weighs in when several meetings overlap a recording; a lone one always matches
 my_emails = []                     # your addresses, so ICS events you declined are never matched on time alone
 
 [[calendar.ical]]                  # an ICS feed; one block per feed

@@ -688,20 +688,25 @@ and `calendar.Event`'s `all_day`, `status` and `platform` fields are public.
   more than one request per source.
 - **Matching.** A plug-in is one more `Provider` for the `DefaultEnricher`,
   reading only the cache (and bypassing the in-memory TTL cache, so a
-  refetch is seen at once). Candidates are events from any source that are
-  neither cancelled, all-day nor declined (`my_response`; for ICS, from the
-  ATTENDEE in `[calendar] my_emails`), and that start within the start
-  window or were under way when the recording started; the same event from
-  two sources (same `event_id`, or same title and start) counts once. A
-  lone candidate matches whatever its score (`match_reason` "only event at
-  that time": most recordings are started by hand and carry only their
-  start time). Of several, the top one needs the threshold and a 10-point
-  lead, else Jev decides when on, else no match; the old shortest-event
-  tie-break is gone. A declined event can still match on its join URL. Start
-  alignment gives the full 30 within ±2 minutes, as §6.5 specifies. The match runs in the background while the meeting is
-  diarized, in both the GUI's and the daemon's save; the save waits for it
-  only before reporting "saved" and auto-publishing. Re-transcribing tries
-  again when there is no match yet.
+  refetch is seen at once). Matching runs at save, so the recording's end
+  is known. A candidate is an event that is meeting-like (a join URL, a
+  platform, or ≥ 2 people: subscribed calendars' schedules and focus blocks
+  never match or block), neither cancelled, all-day nor declined
+  (`my_response`; for ICS, from the ATTENDEE in `[calendar] my_emails`),
+  and overlapped by the recording for ≥ half the event or ≥ half the
+  recording (a recording with no end falls back to the start window).
+  The meeting window's title (cleaned by `internal/meetingtitle`, shared
+  with the video-hint titles) or join URL naming an overlapping event makes
+  it a candidate whatever the overlap, and such named candidates are
+  weighed alone. The same event from two sources (same `event_id`, or same
+  title and start) counts once. A lone candidate matches whatever its
+  score (`match_reason` "only event at that time", or the window's naming);
+  of several, scored by start alignment (30, full within ±2 min, §6.5),
+  window-title likeness (Dice of the words, up to 30, nothing under 0.5),
+  coverage (up to 20), join URL (20) and platform (10), the top one needs
+  the threshold and a 10-point lead, else Jev decides when on, else no
+  match; the old shortest-event tie-break is gone. A regression test
+  replays a real day (synthetic titles).
 - **CLI.** `tomoe calendar [--date YYYY-MM-DD] [--refresh]` shows a day's
   events from every source and the recordings matched to each, matching
   that day's recordings as it goes; `tomoe status` lists the sources.

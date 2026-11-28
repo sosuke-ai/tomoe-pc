@@ -339,7 +339,7 @@ func TestEnrichSkipsJevWhenNoTranscript(t *testing.T) {
 	base := timeAt(2026, 9, 20, 10, 0)
 	fp := &fakeProvider{
 		name:   "p",
-		events: []calendar.Event{{Title: "T", StartTime: base, EndTime: base.Add(30 * timeMinute)}},
+		events: []calendar.Event{{Title: "T", StartTime: base, EndTime: base.Add(30 * timeMinute), ParticipantCount: 3}},
 	}
 	asker := &fakeAsker{resp: choiceResponse(map[string]float64{"yes": 1, "ambiguous": 0, "no": 0})}
 	adj := newJevAdjudicator(asker, defaultJevCfg())
@@ -489,8 +489,8 @@ func TestEnrichWithMultipleYesInvokesTieBreak(t *testing.T) {
 	fp := &fakeProvider{
 		name: "p",
 		events: []calendar.Event{
-			{Title: "Meeting A", StartTime: base, EndTime: base.Add(30 * timeMinute)},
-			{Title: "Meeting B", StartTime: base, EndTime: base.Add(30 * timeMinute)},
+			{Title: "Meeting A", StartTime: base, EndTime: base.Add(30 * timeMinute), ParticipantCount: 3},
+			{Title: "Meeting B", StartTime: base, EndTime: base.Add(30 * timeMinute), ParticipantCount: 3},
 		},
 	}
 	// Both candidates get "yes" from per-candidate scoring; tie-break picks event_0.
@@ -532,8 +532,8 @@ func TestEnrichTieBreakNoneClearsAllYesBoosts(t *testing.T) {
 	fp := &fakeProvider{
 		name: "p",
 		events: []calendar.Event{
-			{Title: "Meeting A", StartTime: base, EndTime: base.Add(30 * timeMinute)},
-			{Title: "Meeting B", StartTime: base, EndTime: base.Add(30 * timeMinute)},
+			{Title: "Meeting A", StartTime: base, EndTime: base.Add(30 * timeMinute), ParticipantCount: 3},
+			{Title: "Meeting B", StartTime: base, EndTime: base.Add(30 * timeMinute), ParticipantCount: 3},
 		},
 	}
 	// Both get "yes"; tie-break says "none".
