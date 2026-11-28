@@ -18,6 +18,7 @@ type Config struct {
 	Audio         AudioConfig         `toml:"audio"`
 	Transcription TranscriptionConfig `toml:"transcription"`
 	Output        OutputConfig        `toml:"output"`
+	Publish       []PublishConfig     `toml:"publish,omitempty"`
 	Meeting       MeetingConfig       `toml:"meeting"`
 	Multilingual  MultilingualConfig  `toml:"multilingual"`
 }
