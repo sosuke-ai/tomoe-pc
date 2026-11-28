@@ -23,9 +23,11 @@ import (
 
 // Target is one configured publisher ([[publish]] entry).
 type Target struct {
-	Name      string
-	Auto      bool
-	Timeout   time.Duration
+	Name    string
+	Auto    bool
+	Timeout time.Duration
+	// Settings are the entry's settings as written (${VAR} and $(command)
+	// unexpanded), for showing; the Publisher has them expanded.
 	Settings  map[string]any
 	Publisher publish.Publisher
 }

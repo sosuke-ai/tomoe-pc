@@ -94,7 +94,7 @@ in `config.toml`.
 | `command` | Only when the plug-in is somewhere else: `command = ["/path/to/tomoe-mark"]`. |
 | `auto` | `false` (the default) sends only when you ask. |
 | `timeout_seconds` | The longest one push may take (default 120). |
-| `settings` | The plug-in's own settings (below). `${VAR}` and `$(command)` in them are expanded when they are handed to the plug-in, nested tables included, so a secret can stay out of the file; the expanded values are never kept in Tomoe's loaded settings or written back. If one fails, that publisher is left out (the log and `tomoe status` name the setting) and the others still work. `--dry-run` shows the settings expanded, as they would be sent. |
+| `settings` | The plug-in's own settings (below). `${VAR}` and `$(command)` in them are expanded when they are handed to the plug-in, nested tables included, so a secret can stay out of the file; the expanded values are never kept in Tomoe's loaded settings or written back. If one fails, that publisher is left out (the log and `tomoe status` name the setting) and the others still work. `--dry-run` shows them as written, never what they expand to. |
 
 tomoe-mark's `settings`:
 

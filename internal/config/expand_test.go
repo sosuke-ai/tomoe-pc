@@ -1,6 +1,7 @@
 package config
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -476,5 +477,68 @@ func TestEntryPath(t *testing.T) {
 		if got := entryPath("calendar.plugin", names, i); got != want {
 			t.Errorf("entryPath(%d) = %q, want %q", i, got, want)
 		}
+	}
+}
+
+// TestAsWrittenHidesExpandedValues: the copy shown outside the process
+// (the app's frontend) carries the references as written, never what they
+// fetched; one sent back and expanded is usable and saves as written.
+func TestAsWrittenHidesExpandedValues(t *testing.T) {
+	t.Setenv("TOMOE_TEST_SECRET", "s3cret-env")
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[transcription]
+hotwords_file = "$(echo czNjcmV0 | base64 -d)"
+
+[calendar]
+enabled = true
+
+[calendar.jev]
+api_key = "${TOMOE_TEST_SECRET}"
+
+[[calendar.ical]]
+name = "Personal"
+url = "https://example.com/$(echo czNjcmV0 | base64 -d).ics"
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Transcription.HotwordsFile != "s3cret" || cfg.Calendar.Jev.APIKey != "s3cret-env" || cfg.Calendar.ICal[0].URL != "https://example.com/s3cret.ics" {
+		t.Fatalf("not expanded for use: %+v", cfg.Calendar)
+	}
+	shown := cfg.AsWritten()
+	data, _ := json.Marshal(shown)
+	if strings.Contains(string(data), "s3cret") {
+		t.Errorf("the shown config holds a fetched value:\n%s", data)
+	}
+	for _, ref := range []string{"$(echo czNjcmV0 | base64 -d)", "${TOMOE_TEST_SECRET}"} {
+		if !strings.Contains(string(data), ref) {
+			t.Errorf("the shown config lost %q", ref)
+		}
+	}
+	if cfg.Transcription.HotwordsFile != "s3cret" {
+		t.Error("AsWritten changed the config in use")
+	}
+
+	// Sent back (the settings page's Apply), expanded for use, saved as written.
+	shown.Expand()
+	if shown.Transcription.HotwordsFile != "s3cret" || shown.Calendar.Jev.APIKey != "s3cret-env" {
+		t.Errorf("Expand: %q, %q", shown.Transcription.HotwordsFile, shown.Calendar.Jev.APIKey)
+	}
+	if err := Save(shown, path); err != nil {
+		t.Fatal(err)
+	}
+	saved, _ := os.ReadFile(path)
+	if strings.Contains(string(saved), "s3cret") || !strings.Contains(string(saved), "${TOMOE_TEST_SECRET}") {
+		t.Errorf("saved:\n%s", saved)
+	}
+
+	// Nothing to hide: the copy is the config.
+	def := DefaultConfig()
+	if got := def.AsWritten(); !reflect.DeepEqual(got, def) {
+		t.Errorf("AsWritten of the defaults differs:\n%+v\n%+v", got, def)
 	}
 }

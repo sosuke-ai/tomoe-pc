@@ -1059,10 +1059,19 @@ func (a *App) DeleteSession(id string) error {
 	return nil
 }
 
-// GetConfig returns the current configuration.
+// GetConfig returns the current configuration, with ${VAR} and
+// $(command) references as written rather than what they expanded to.
 func (a *App) GetConfig() *config.Config {
 	a.fixSignals()
-	return a.cfg
+	a.mu.Lock()
+	cfg := a.cfg
+	a.mu.Unlock()
+	if cfg == nil {
+		return nil
+	}
+	// As written: a value fetched by $(command) or ${VAR} (a calendar
+	// URL, an API key) never reaches the frontend.
+	return cfg.AsWritten()
 }
 
 // GetGPUInfo returns GPU detection info.

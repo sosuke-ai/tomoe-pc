@@ -2,13 +2,17 @@ package backend
 
 import (
 	"context"
+	"encoding/json"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/sosuke-ai/tomoe-pc/calendar"
 	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
+	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 )
 
@@ -119,5 +123,35 @@ func TestDeleteSessionForgetsTheMatch(t *testing.T) {
 	}
 	if a.cal.Matched("s1") != nil {
 		t.Error("the match outlived its session")
+	}
+}
+
+// TestGetConfigHidesSecrets: the frontend gets ${VAR} and $(command) as
+// written, never what they fetched; the app keeps using the fetched value.
+func TestGetConfigHidesSecrets(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := "[calendar]\nenabled = true\n\n[calendar.jev]\napi_key = \"$(echo czNjcmV0 | base64 -d)\"\n\n" +
+		"[[publish]]\nname = \"mark\"\nsettings = { pat = \"$(echo czNjcmV0 | base64 -d)\" }\n"
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := NewApp()
+	a.cfg = cfg
+	data, err := json.Marshal(a.GetConfig())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(data), "s3cret") {
+		t.Errorf("GetConfig hands the frontend a fetched secret:\n%s", data)
+	}
+	if !strings.Contains(string(data), "$(echo czNjcmV0 | base64 -d)") {
+		t.Errorf("GetConfig lost the reference:\n%s", data)
+	}
+	if a.cfg.Calendar.Jev.APIKey != "s3cret" {
+		t.Errorf("the app's own config = %q, want the fetched key", a.cfg.Calendar.Jev.APIKey)
 	}
 }

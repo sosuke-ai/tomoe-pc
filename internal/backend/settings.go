@@ -44,6 +44,9 @@ type ApplyResult struct {
 func (a *App) ApplySettings(cfg config.Config) (*ApplyResult, error) {
 	a.fixSignals()
 	next := &cfg
+	// The frontend holds references as written (see GetConfig): expand
+	// them for use, as Load would, so Save writes them back as they were.
+	next.Expand()
 	if err := validateSettings(next); err != nil {
 		return nil, err
 	}

@@ -9,6 +9,7 @@ package config
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -198,6 +199,31 @@ func (u Unresolved) Lines() []string {
 		out[i] = u[k]
 	}
 	return out
+}
+
+// Expand expands c's ${VAR} and $(command) references as Load does,
+// recording what each resolved to so Save writes the references back. For
+// a config that didn't come from Load: the one the app's settings page
+// sends back, which holds the references as written (see AsWritten).
+func (c *Config) Expand() { expandConfig(c) }
+
+// AsWritten is a copy of c with every expanded value back as written
+// (${VAR}, $(command)): what may be shown or handed outside Tomoe (the
+// app's frontend), so a fetched secret never leaves the process. c is
+// unchanged; the copy isn't for use, as its references aren't expanded.
+func (c *Config) AsWritten() *Config {
+	data, err := json.Marshal(c)
+	if err != nil {
+		return DefaultConfig()
+	}
+	cp := &Config{}
+	if err := json.Unmarshal(data, cp); err != nil {
+		return DefaultConfig()
+	}
+	cp.resolved = c.resolved
+	cp.unexpandForWrite() // swaps the values back; nothing to restore on a copy
+	cp.resolved = nil
+	return cp
 }
 
 // Unresolved are the values Load couldn't expand (see Unresolved).

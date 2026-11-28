@@ -258,3 +258,27 @@ func TestSessionUnpublish(t *testing.T) {
 		t.Errorf("receipt kept after unpublish: %+v", kept)
 	}
 }
+
+// TestDryRunShowsSettingsAsWritten: --dry-run prints a publisher's
+// settings as written, never what a $(command) in them fetched; the
+// plug-in itself gets the fetched value.
+func TestDryRunShowsSettingsAsWritten(t *testing.T) {
+	older, _ := publishHome(t)
+	calls := filepath.Join(t.TempDir(), "calls")
+	setPublishers(t, config.PublishConfig{Name: "mark", Command: []string{fakePlugin(t, calls)},
+		Settings: map[string]any{"pat": "$(echo czNjcmV0 | base64 -d)"}})
+	var out, logw bytes.Buffer
+	if err := publishSessions(context.Background(), &out, &logw, []string{older}, "", nil, true, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.String(), "s3cret") || !strings.Contains(out.String(), "$(echo czNjcmV0 | base64 -d)") {
+		t.Errorf("--dry-run printed:\n%s", out.String())
+	}
+	out.Reset()
+	if err := publishSessions(context.Background(), &out, &logw, []string{older}, "", nil, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if reqs := requestsIn(t, calls); len(reqs) != 1 || reqs[0].Settings["pat"] != "s3cret" {
+		t.Errorf("the plug-in got %+v", reqs)
+	}
+}
