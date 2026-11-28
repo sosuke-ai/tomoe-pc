@@ -291,23 +291,33 @@ var statusCmd = &cobra.Command{
 			if err != nil {
 				return fmt.Errorf("loading config: %w", err)
 			}
+			// Printed as written: a value a ${VAR} or $(command) fetched
+			// isn't shown.
+			shown := cfg.AsWritten()
 			fmt.Printf("Config: %s\n", cfgPath)
-			fmt.Printf("  Hotkey:      %s\n", cfg.Hotkey.Binding)
-			fmt.Printf("  Audio:       %s\n", cfg.Audio.Device)
-			fmt.Printf("  GPU enabled: %v\n", cfg.Transcription.GPUEnabled)
-			fmt.Printf("  Model path:  %s\n", cfg.Transcription.ModelPath)
-			fmt.Printf("  Clipboard:   %v\n", cfg.Output.Clipboard)
-			fmt.Printf("  Auto-paste:  %v\n", cfg.Output.AutoPaste)
-			if cfg.Multilingual.Enabled {
+			fmt.Printf("  Hotkey:      %s\n", shown.Hotkey.Binding)
+			fmt.Printf("  Audio:       %s\n", shown.Audio.Device)
+			fmt.Printf("  GPU enabled: %v\n", shown.Transcription.GPUEnabled)
+			fmt.Printf("  Model path:  %s\n", shown.Transcription.ModelPath)
+			fmt.Printf("  Clipboard:   %v\n", shown.Output.Clipboard)
+			fmt.Printf("  Auto-paste:  %v\n", shown.Output.AutoPaste)
+			if shown.Multilingual.Enabled {
 				fmt.Printf("  Multilingual: enabled (languages: %v, default: %s)\n",
-					cfg.Multilingual.Languages, cfg.Multilingual.DefaultLang)
+					shown.Multilingual.Languages, shown.Multilingual.DefaultLang)
 			}
-			if cfg.Transcription.DecodingMethod == "modified_beam_search" {
+			if shown.Transcription.DecodingMethod == "modified_beam_search" {
 				fmt.Printf("  Hotwords:    %s (score: %.1f)\n",
-					cfg.Transcription.HotwordsFile, cfg.Transcription.HotwordsScore)
+					shown.Transcription.HotwordsFile, shown.Transcription.HotwordsScore)
 			}
 			cfg.CheckSettings() // plug-ins' settings, as handing them over would
-			for _, line := range icalendar.Describe(cfg.Calendar, nil) {
+			calendarShown := cfg.Calendar
+			calendarShown.Plugins = append([]config.CalendarPluginConfig(nil), cfg.Calendar.Plugins...)
+			for i := range calendarShown.Plugins {
+				if i < len(shown.Calendar.Plugins) {
+					calendarShown.Plugins[i].Command = shown.Calendar.Plugins[i].Command // as written
+				}
+			}
+			for _, line := range icalendar.Describe(calendarShown, nil) {
 				fmt.Printf("  %s\n", line)
 			}
 			for _, line := range cfg.Unresolved().Lines() {
