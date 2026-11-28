@@ -231,7 +231,7 @@ type MeetingConfig struct {
 	// its first line takes a neighbouring line's label. Each recluster
 	// decides afresh, so a voice that grows gets its own label back. On 19
 	// recorded meetings (69 people), persons shown by the end of the
-	// meeting fell from 265 to 82, with a new voice labelled about as quickly as
+	// meeting fell from 265 to 85, with a new voice labelled about as quickly as
 	// before. false shows every speaker the reclusters find, as before;
 	// final labels are the same either way.
 	LiveFoldSmallSpeakers bool `toml:"live_fold_small_speakers"`
