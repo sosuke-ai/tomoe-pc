@@ -20,15 +20,27 @@ import (
 // daemon alike. It runs the Enricher (the built-in one over the configured
 // sources, or an embedder's own) for a session, lets the optional
 // ParticipantResolver amend the match, and keeps the result in the local
-// match cache. Nothing it does touches session.json. Safe for concurrent
-// use.
+// match cache. For calendar source plug-ins it also decides when each is
+// asked for a day: daily (Start), when a saved meeting's day isn't cached,
+// and again after a miss. Nothing it does touches session.json. Safe for
+// concurrent use.
 type Service struct {
 	matches *Store
+	days    *DayCache
 	log     io.Writer
+	clock   clock
+	// rollover is how often Start checks whether the local day changed.
+	rollover time.Duration
 
 	mu       sync.Mutex
 	enricher calendar.Enricher
 	resolver calendar.ParticipantResolver
+	// builtin is the enricher Configure built (nil if none). Only while
+	// it is the one in use are the plug-in sources asked for days at
+	// match time: an embedder's own enricher has its own sources.
+	builtin *DefaultEnricher
+	icals   []Provider
+	plugins []*pluginSource
 }
 
 // NewService is a Service keeping its matches in matches (nil keeps none)
@@ -38,33 +50,48 @@ func NewService(matches *Store, log io.Writer) *Service {
 	if log == nil {
 		log = io.Discard
 	}
-	return &Service{matches: matches, log: log}
+	return &Service{
+		matches:  matches,
+		days:     NewDayCache(DefaultDayCacheDir()),
+		log:      log,
+		clock:    clock{now: time.Now, loc: time.Local},
+		rollover: time.Minute,
+	}
 }
 
 // New is the Service config.toml's [calendar] asks for, keeping its
-// matches in the default cache.
+// matches and days in the default caches.
 func New(cfg config.CalendarConfig, log io.Writer) *Service {
 	s := NewService(DefaultStore(), log)
 	s.Configure(cfg)
 	return s
 }
 
-// Configure builds the built-in Enricher and participant resolver cfg asks
-// for, keeping any already set (an embedder's own wins). Calendar
-// enrichment is optional: a problem is logged, never returned, so it can't
-// stop Tomoe starting.
+// Configure builds the built-in Enricher over the sources cfg configures
+// and the participant resolver it asks for, keeping any already set (an
+// embedder's own wins). Calendar enrichment is optional: a problem is
+// logged, never returned, so it can't stop Tomoe starting.
 func (s *Service) Configure(cfg config.CalendarConfig) {
 	if !cfg.Enabled {
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.enricher == nil {
-		e, err := buildEnricher(cfg, s.log)
-		if err != nil {
+	if s.builtin == nil {
+		s.icals, s.plugins = buildSources(cfg, s.days, s.clock, s.log)
+		providers := append([]Provider(nil), s.icals...)
+		for _, p := range s.plugins {
+			providers = append(providers, p)
+		}
+		if len(providers) == 0 {
+			s.logf("calendar: enrichment off: no calendar sources configured (add a [[calendar.ical]] or a [[calendar.plugin]])")
+		} else if e, err := buildEnricher(cfg, providers, s.log); err != nil {
 			s.logf("calendar: enrichment off: %v", err)
 		} else {
-			s.enricher = e
+			s.builtin = e
+			if s.enricher == nil {
+				s.enricher = e
+			}
 		}
 	}
 	if s.resolver == nil {
@@ -78,28 +105,33 @@ func (s *Service) Configure(cfg config.CalendarConfig) {
 	}
 }
 
-// buildEnricher is the built-in Enricher over the sources cfg configures.
-func buildEnricher(cfg config.CalendarConfig, log io.Writer) (*DefaultEnricher, error) {
-	var providers []Provider
-	for _, name := range cfg.Providers {
+// buildSources makes the sources cfg configures: its ICS feeds and its
+// source plug-ins. A bad entry is logged and left out.
+func buildSources(cfg config.CalendarConfig, days *DayCache, clk clock, log io.Writer) (icals []Provider, plugins []*pluginSource) {
+	for _, name := range cfg.Sources() {
 		switch name {
 		case "ical":
 			for _, entry := range cfg.ICal {
 				p, err := ical.New(entry.Name, entry.URL, nil)
 				if err != nil {
-					return nil, fmt.Errorf("ical %q: %w", entry.Name, err)
+					_, _ = fmt.Fprintf(log, "calendar: [[calendar.ical]] %q left out: %v\n", entry.Name, err)
+					continue
 				}
-				providers = append(providers, p)
+				icals = append(icals, p)
 			}
+		case "plugin":
+			plugins = buildPluginSources(cfg.Plugins, days, clk, log)
 		default:
 			// Providers a later release may add (google, outlook): naming
 			// one isn't an error, so a config can be written ahead of time.
 			_, _ = fmt.Fprintf(log, "calendar: provider %q not yet implemented; skipping\n", name)
 		}
 	}
-	if len(providers) == 0 {
-		return nil, fmt.Errorf("no calendar sources configured (add a [[calendar.ical]])")
-	}
+	return icals, plugins
+}
+
+// buildEnricher is the built-in Enricher over providers.
+func buildEnricher(cfg config.CalendarConfig, providers []Provider, log io.Writer) (*DefaultEnricher, error) {
 	enricher, err := NewDefaultEnricher(cfg, providers)
 	if err != nil {
 		return nil, err
@@ -115,8 +147,11 @@ func buildEnricher(cfg config.CalendarConfig, log io.Writer) (*DefaultEnricher, 
 	return enricher, nil
 }
 
-// Compile-time check that the ICS provider is a Provider.
-var _ Provider = (*ical.Provider)(nil)
+// Compile-time checks that the sources are Providers.
+var (
+	_ Provider = (*ical.Provider)(nil)
+	_ Provider = (*pluginSource)(nil)
+)
 
 // SetEnricher replaces the Enricher; nil turns matching off.
 func (s *Service) SetEnricher(e calendar.Enricher) {
@@ -175,9 +210,20 @@ func (s *Service) Match(ctx context.Context, in calendar.MatchInput) *calendar.E
 	}
 	s.mu.Lock()
 	enricher, resolver := s.enricher, s.resolver
+	var plugins []*pluginSource
+	if enricher != nil && enricher == calendar.Enricher(s.builtin) {
+		plugins = s.plugins
+	}
 	s.mu.Unlock()
 	if enricher == nil {
 		return nil
+	}
+	// The meeting's day from each plug-in, asked for first if it isn't
+	// cached (a past recording, or the machine was off at the day's
+	// start). A failure only means that source can't match.
+	day := s.clock.dayOf(in.StartTime)
+	if !in.StartTime.IsZero() {
+		s.eachPlugin(plugins, func(p *pluginSource) { _, _ = p.Ensure(ctx, day) })
 	}
 	cached := &CachedMatch{
 		SessionID:   in.SessionID,
@@ -186,6 +232,10 @@ func (s *Service) Match(ctx context.Context, in calendar.MatchInput) *calendar.E
 		UpdatedAt:   time.Now(),
 	}
 	ev, err := enricher.Enrich(ctx, in)
+	if err == nil && ev == nil && !in.StartTime.IsZero() && s.refetchMiss(ctx, plugins, day, in.StartTime) {
+		// A meeting added to the calendar after the day was fetched.
+		ev, err = enricher.Enrich(ctx, in)
+	}
 	if err != nil {
 		s.logf("calendar: matching session %s: %v", in.SessionID, err)
 	} else if ev != nil {
@@ -255,6 +305,22 @@ func (s *Service) Rematch(ctx context.Context, sess *session.Session) {
 		}
 	}
 	s.MatchSession(ctx, sess, windowTitle)
+}
+
+// MatchAgain matches sess again even if it has a match, with the window
+// title recorded with its first attempt: for `tomoe calendar --refresh`,
+// after the calendar was asked again.
+func (s *Service) MatchAgain(ctx context.Context, sess *session.Session) *calendar.Event {
+	if !s.Enabled() || sess == nil {
+		return nil
+	}
+	windowTitle := ""
+	if s.matches != nil {
+		if existing, err := s.matches.Load(sess.ID); err == nil && existing != nil {
+			windowTitle = existing.WindowTitle
+		}
+	}
+	return s.MatchSession(ctx, sess, windowTitle)
 }
 
 // Matched is the calendar event session id was matched to, or nil.

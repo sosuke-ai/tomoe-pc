@@ -1,16 +1,26 @@
 // Package calendar defines the public seam Tomoe exposes for calendar-event
 // enrichment of recorded sessions.
 //
-// Tomoe ships a default Enricher (in internal/calendar) that reads ICS URL
-// subscriptions. External projects that embed Tomoe can supply their own
-// Enricher — for a directory service, an OAuth provider, an in-house
-// scheduling system — by implementing this interface and wiring it via
-// (*backend.App).SetCalendar.
+// Tomoe ships a default Enricher (in internal/calendar) that pools the
+// events of ICS URL subscriptions and of calendar source plug-ins through
+// one matcher. There are three ways to plug in:
 //
-// The interface is deliberately narrow: one method, a value type in, a value
-// type out. Additional fields on Event, Participant, and MatchInput may be
-// added over time; existing fields will not change semantics without a major
-// version bump.
+//   - A source plug-in in any language: an executable Tomoe asks for one
+//     day's events at a time, speaking the JSON protocol whose wire types
+//     are Request and Response (docs/calendar.md). Nothing to build
+//     against Tomoe; it is configured with [[calendar.plugin]].
+//   - An in-process Source, registered under a kind with Register, for a
+//     project that embeds Tomoe; the user picks it with
+//     [[calendar.plugin]] kind = "<kind>". Its days are cached and matched
+//     exactly like a plug-in's.
+//   - A whole Enricher of an embedder's own — for a directory service, an
+//     OAuth provider, an in-house scheduling system — wired via
+//     (*backend.App).SetCalendar, in place of the default one.
+//
+// The interfaces are deliberately narrow: one method, a value type in, a
+// value type out. Additional fields on Event, Participant, MatchInput,
+// Request and Response may be added over time; existing fields will not
+// change semantics without a major version bump.
 package calendar
 
 import (

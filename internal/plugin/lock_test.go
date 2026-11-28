@@ -32,8 +32,8 @@ func TestLockDir(t *testing.T) {
 		got <- err
 	}()
 	select {
-	case <-got:
-		t.Fatal("took a held lock")
+	case err := <-got:
+		t.Fatalf("took a held lock (err %v)", err)
 	case <-time.After(200 * time.Millisecond):
 	}
 	unlock()

@@ -1,0 +1,92 @@
+#!/usr/bin/env python3
+"""tomoe-calendar-example: a calendar source plug-in for Tomoe, for trying
+the protocol out and for tests. It answers each request with the events in
+a JSON file (settings.file) that start on the day asked for.
+
+    [[calendar.plugin]]
+    name = "example"
+    command = "/path/to/plugins/calendar-example/tomoe-calendar-example"
+    settings = { file = "~/calendar-example.json" }
+
+The file is either a list of events or {"events": [...]}, each event in the
+protocol's shape (docs/calendar.md), e.g.
+
+    [{"title": "Weekly sync",
+      "start_time": "2026-11-28T10:00:00-05:00",
+      "end_time": "2026-11-28T10:30:00-05:00",
+      "participants": [{"name": "Ada Lovelace", "email": "ada@example.com"}]}]
+
+Standard library only; Python 3.8 or later.
+"""
+
+import json
+import os
+import sys
+from datetime import datetime
+
+VERSION = 1
+
+
+def parse_time(value):
+    """An RFC 3339 time with an offset or Z, or None."""
+    if not isinstance(value, str):
+        return None
+    try:
+        t = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo is not None else None
+
+
+def answer(obj, status=0):
+    json.dump(obj, sys.stdout)
+    sys.stdout.write("\n")
+    sys.exit(status)
+
+
+def fail(message):
+    print(message, file=sys.stderr)
+    answer({"version": VERSION, "error": message}, 1)
+
+
+def main():
+    try:
+        request = json.load(sys.stdin)
+    except ValueError as e:
+        fail("the request isn't JSON: %s" % e)
+    if request.get("version") != VERSION:
+        fail("this plug-in speaks protocol version %d, not %r" % (VERSION, request.get("version")))
+    if request.get("action") != "events":
+        fail("unknown action %r" % request.get("action"))
+
+    path = (request.get("settings") or {}).get("file")
+    if not path:
+        fail("settings.file isn't set: name the JSON file of events")
+    path = os.path.expanduser(path)
+    try:
+        with open(path, encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError) as e:
+        fail("can't read %s: %s" % (path, e))
+    events = data.get("events", []) if isinstance(data, dict) else data
+    if not isinstance(events, list):
+        fail("%s holds no list of events" % path)
+
+    start, end = parse_time(request.get("from")), parse_time(request.get("to"))
+    if start is None or end is None:
+        fail("the request's from and to aren't RFC 3339 times")
+
+    day = []
+    for event in events:
+        begins = parse_time(event.get("start_time")) if isinstance(event, dict) else None
+        if begins is None:
+            print("skipping an event without a start_time with an offset: %r" % (event,), file=sys.stderr)
+            continue
+        if start <= begins < end:
+            day.append(event)
+    print("%d of %d event(s) on %s" % (len(day), len(events), request.get("date")), file=sys.stderr)
+    answer({"version": VERSION, "events": day})
+
+
+if __name__ == "__main__":
+    main()

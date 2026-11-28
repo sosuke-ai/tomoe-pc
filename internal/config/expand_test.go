@@ -293,3 +293,36 @@ func keys[K comparable, V any](m map[K]V) []K {
 	}
 	return out
 }
+
+func TestExpandSettings(t *testing.T) {
+	t.Setenv("TOMOE_TEST_AGENT", "agent-7")
+	in := map[string]any{
+		"agent_id": "${TOMOE_TEST_AGENT}",
+		"token":    "$(printf secret)",
+		"price":    "$$5",
+		"count":    int64(3),
+		"nested":   map[string]any{"who": "${TOMOE_TEST_AGENT}"},
+		"list":     []any{"a", "${TOMOE_TEST_AGENT}"},
+	}
+	got, err := ExpandSettings(in, "[[calendar.plugin]] work settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got["agent_id"] != "agent-7" || got["token"] != "secret" || got["price"] != "$5" || got["count"] != int64(3) {
+		t.Errorf("expanded = %+v", got)
+	}
+	if got["nested"].(map[string]any)["who"] != "agent-7" || got["list"].([]any)[1] != "agent-7" {
+		t.Errorf("nested = %+v, list = %+v", got["nested"], got["list"])
+	}
+	if in["agent_id"] != "${TOMOE_TEST_AGENT}" || in["nested"].(map[string]any)["who"] != "${TOMOE_TEST_AGENT}" {
+		t.Errorf("the settings given were changed: %+v", in)
+	}
+
+	_, err = ExpandSettings(map[string]any{"token": "$(echo leaked; exit 3)"}, "[[calendar.plugin]] work settings")
+	if err == nil || !strings.Contains(err.Error(), "work settings.token") || strings.Contains(err.Error(), "leaked") {
+		t.Errorf("err = %v: want where it failed, never the output", err)
+	}
+	if got, err := ExpandSettings(nil, "x"); got != nil || err != nil {
+		t.Errorf("nil settings: %v, %v", got, err)
+	}
+}

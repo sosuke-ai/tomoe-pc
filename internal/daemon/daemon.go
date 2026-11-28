@@ -101,6 +101,13 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	defer RemovePID()
 
+	// Calendar source plug-ins are asked for today now and at each new
+	// day while the daemon runs; stopped only after the saves below are
+	// drained (defers run last-in first-out).
+	calCtx, calStop := context.WithCancel(ctx)
+	defer calStop()
+	d.cal.Start(calCtx)
+
 	// Start the background save worker. Drains pending saves on shutdown
 	// so we never lose a session that was queued before the daemon exited.
 	d.saveQueue = make(chan *meetingState, saveQueueDepth)

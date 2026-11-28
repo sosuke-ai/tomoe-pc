@@ -254,6 +254,11 @@ func (e *DefaultEnricher) listAndScore(ctx context.Context, in calendar.MatchInp
 }
 
 func (e *DefaultEnricher) listWithCache(ctx context.Context, p Provider, from, to time.Time) ([]calendar.Event, error) {
+	if _, local := p.(*pluginSource); local {
+		// Already a local cache, and a refetch after a miss must be
+		// seen by the very next Enrich.
+		return p.ListEvents(ctx, from, to)
+	}
 	if cached, ok := e.cache.get(p.Name(), from, to); ok {
 		return cached, nil
 	}

@@ -248,3 +248,49 @@ func fieldName(f reflect.StructField) string {
 	}
 	return f.Name
 }
+
+// ExpandSettings is a copy of a plug-in's settings = { ... } with ${VAR}
+// and $(command) expanded in every string it holds, nested tables and
+// arrays included. Load leaves settings as written (so saving the config
+// never writes a fetched secret back); whoever hands them to a plug-in
+// expands them at that point. where names the settings in an error, which
+// never includes what a reference expanded to.
+func ExpandSettings(settings map[string]any, where string) (map[string]any, error) {
+	if settings == nil {
+		return nil, nil
+	}
+	out, err := expandAny(settings, where)
+	if err != nil {
+		return nil, err
+	}
+	return out.(map[string]any), nil
+}
+
+func expandAny(v any, where string) (any, error) {
+	switch v := v.(type) {
+	case string:
+		return expandValue(v, where)
+	case map[string]any:
+		out := make(map[string]any, len(v))
+		for k, item := range v {
+			x, err := expandAny(item, where+"."+k)
+			if err != nil {
+				return nil, err
+			}
+			out[k] = x
+		}
+		return out, nil
+	case []any:
+		out := make([]any, len(v))
+		for i, item := range v {
+			x, err := expandAny(item, fmt.Sprintf("%s[%d]", where, i))
+			if err != nil {
+				return nil, err
+			}
+			out[i] = x
+		}
+		return out, nil
+	default:
+		return v, nil
+	}
+}

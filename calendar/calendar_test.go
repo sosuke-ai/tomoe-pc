@@ -196,3 +196,62 @@ func TestStaticEnricherWorks(t *testing.T) {
 		t.Errorf("expected nil, got (%v, %v)", got, err)
 	}
 }
+
+type fixedSource struct{ events []calendar.Event }
+
+func (f fixedSource) Events(context.Context, calendar.Request) ([]calendar.Event, error) {
+	return f.events, nil
+}
+
+func TestRegisterSource(t *testing.T) {
+	calendar.Register("test-fixed", func(c calendar.SourceConfig) (calendar.Source, error) {
+		return fixedSource{events: []calendar.Event{{Title: c.Name}}}, nil
+	})
+	src, err := calendar.NewSource("test-fixed", calendar.SourceConfig{Name: "team"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	events, err := src.Events(context.Background(), calendar.Request{})
+	if err != nil || len(events) != 1 || events[0].Title != "team" {
+		t.Errorf("Events = %+v, %v", events, err)
+	}
+	if _, err := calendar.NewSource("test-nonesuch", calendar.SourceConfig{}); err == nil {
+		t.Error("an unregistered kind made a source")
+	}
+	found := false
+	for _, k := range calendar.SourceKinds() {
+		found = found || k == "test-fixed"
+	}
+	if !found {
+		t.Errorf("SourceKinds = %v", calendar.SourceKinds())
+	}
+	defer func() {
+		if recover() == nil {
+			t.Error("registering a kind twice didn't panic")
+		}
+	}()
+	calendar.Register("test-fixed", func(calendar.SourceConfig) (calendar.Source, error) { return nil, nil })
+}
+
+// TestWireShape pins the protocol's field names: plug-ins in other
+// languages are written against them.
+func TestWireShape(t *testing.T) {
+	at := time.Date(2026, 11, 28, 0, 0, 0, 0, time.FixedZone("EST", -5*3600))
+	req, _ := json.Marshal(calendar.Request{Version: 1, Action: calendar.ActionEvents, Source: "work", Date: "2026-11-28",
+		TimeZone: "America/Toronto", From: at, To: at.AddDate(0, 0, 1), Settings: map[string]any{"k": "v"}})
+	want := `{"version":1,"action":"events","source":"work","settings":{"k":"v"},"date":"2026-11-28","time_zone":"America/Toronto","from":"2026-11-28T00:00:00-05:00","to":"2026-11-29T00:00:00-05:00"}`
+	if string(req) != want {
+		t.Errorf("request:\n got %s\nwant %s", req, want)
+	}
+	var resp calendar.Response
+	if err := json.Unmarshal([]byte(`{"version":1,"events":[{"event_id":"e","title":"T","start_time":"2026-11-28T10:00:00-05:00","end_time":"2026-11-28T10:30:00-05:00",
+		"all_day":false,"status":"tentative","platform":"Teams","meeting_url":"https://x","organizer":{"name":"Ada Lovelace","email":"ada@example.com"},
+		"participants":[{"name":"Alan Turing","response_status":"accepted","is_organizer":false}],"participant_count":7}]}`), &resp); err != nil {
+		t.Fatal(err)
+	}
+	ev := resp.Events[0]
+	if ev.EventID != "e" || ev.Status != "tentative" || ev.Platform != "Teams" || ev.Organizer.Email != "ada@example.com" ||
+		ev.Participants[0].ResponseStatus != "accepted" || ev.ParticipantCount != 7 || !ev.Matchable() {
+		t.Errorf("event = %+v", ev)
+	}
+}

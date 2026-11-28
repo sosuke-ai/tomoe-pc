@@ -68,6 +68,9 @@ type App struct {
 	// before Startup is kept; setupEngines configures the rest from
 	// config.toml.
 	cal *icalendar.Service
+	// calStop ends cal's daily asking (and a plug-in it is running) once
+	// Shutdown has drained the saves. Guarded by mu.
+	calStop context.CancelFunc
 
 	mu              sync.Mutex
 	recording       bool // meeting recording in progress
@@ -287,8 +290,15 @@ func (a *App) setupEngines(ctx context.Context, cfg *config.Config, status *mode
 	a.mu.Unlock()
 
 	// Calendar enrichment: the built-in enricher over config.toml's
-	// sources, unless an embedder set its own (see SetCalendar).
+	// sources, unless an embedder set its own (see SetCalendar). Its
+	// source plug-ins are asked for today now and at each new day, until
+	// Shutdown.
 	a.cal.Configure(cfg.Calendar)
+	calCtx, calStop := context.WithCancel(ctx)
+	a.mu.Lock()
+	a.calStop = calStop
+	a.mu.Unlock()
+	a.cal.Start(calCtx)
 
 	// Start system tray (after engines are loaded so language menus are correct)
 	StartTrayAsync(a)
@@ -482,8 +492,15 @@ func (a *App) Shutdown(ctx context.Context) {
 		a.saveWG.Wait()
 		a.saveQueue = nil
 	}
-	// After the saves, so feed clients still get their "saved".
+	// After the saves, so feed clients still get their "saved", and a
+	// save still matching its calendar isn't cut short.
 	a.stopLiveFeed()
+	a.mu.Lock()
+	calStop := a.calStop
+	a.mu.Unlock()
+	if calStop != nil {
+		calStop()
+	}
 
 	a.mu.Lock()
 	bundle := a.bundle

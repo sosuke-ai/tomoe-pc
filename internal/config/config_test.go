@@ -392,8 +392,11 @@ url = "https://calendar.example.com/basic.ics"
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(cfg.Calendar.Providers) != 1 || cfg.Calendar.Providers[0] != "ical" {
-		t.Errorf("Providers = %v, want [ical] (auto-enable)", cfg.Calendar.Providers)
+	if got := cfg.Calendar.Sources(); len(got) != 1 || got[0] != "ical" {
+		t.Errorf("Sources = %v, want [ical] (auto-enable)", got)
+	}
+	if len(cfg.Calendar.Providers) != 0 {
+		t.Errorf("Providers = %v: auto-enable must not write into the config, or saving it would freeze the list", cfg.Calendar.Providers)
 	}
 	if len(cfg.Calendar.ICal) != 1 || cfg.Calendar.ICal[0].Name != "Personal" {
 		t.Errorf("ICal = %+v, want one Personal entry", cfg.Calendar.ICal)
@@ -422,8 +425,8 @@ url = "https://example.com/basic.ics"
 	if err != nil {
 		t.Fatalf("Load: %v", err)
 	}
-	if len(cfg.Calendar.Providers) != 2 || cfg.Calendar.Providers[0] != "ical" || cfg.Calendar.Providers[1] != "google" {
-		t.Errorf("Providers = %v, want explicit list preserved", cfg.Calendar.Providers)
+	if got := cfg.Calendar.Sources(); len(got) != 2 || got[0] != "ical" || got[1] != "google" {
+		t.Errorf("Sources = %v, want explicit list preserved", got)
 	}
 }
 
@@ -448,8 +451,64 @@ url = "https://example.com/basic.ics"
 	if cfg.Calendar.Enabled {
 		t.Error("Calendar.Enabled = true, want false")
 	}
-	if len(cfg.Calendar.Providers) != 0 {
-		t.Errorf("Providers = %v, want empty (calendar off)", cfg.Calendar.Providers)
+	if got := cfg.Calendar.Sources(); len(got) != 0 {
+		t.Errorf("Sources = %v, want none (calendar off)", got)
+	}
+}
+
+// TestCalendarPluginConfig covers [[calendar.plugin]]: its fields, its
+// defaults, and that entries enable themselves the way ICS entries do.
+func TestCalendarPluginConfig(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[calendar]
+enabled = true
+
+[[calendar.ical]]
+name = "Personal"
+url = "https://example.com/basic.ics"
+
+[[calendar.plugin]]
+name = "work"
+timeout_seconds = 180
+settings = { agent_id = "a-1", nested = { n = 2 } }
+
+[[calendar.plugin]]
+name = "team"
+command = "~/bin/tomoe-calendar-team"
+refetch_on_miss = false
+`
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := cfg.Calendar.Sources(); len(got) != 2 || got[0] != "ical" || got[1] != "plugin" {
+		t.Errorf("Sources = %v, want [ical plugin]", got)
+	}
+	p := cfg.Calendar.Plugins
+	if len(p) != 2 || p[0].Name != "work" || p[0].Command != "" || p[0].TimeoutSeconds != 180 || !p[0].Refetches() {
+		t.Fatalf("plugins = %+v", p)
+	}
+	if p[0].Settings["agent_id"] != "a-1" {
+		t.Errorf("settings = %+v", p[0].Settings)
+	}
+	if p[1].Command != "~/bin/tomoe-calendar-team" || p[1].Refetches() {
+		t.Errorf("second plugin = %+v", p[1])
+	}
+
+	// Saved back (as the app does), the entries survive and the sources
+	// list isn't frozen into the file.
+	if err := Save(cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	again, err := Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(again.Calendar.Plugins) != 2 || again.Calendar.Plugins[1].Refetches() || len(again.Calendar.Providers) != 0 {
+		t.Errorf("after a save: %+v", again.Calendar)
 	}
 }
 

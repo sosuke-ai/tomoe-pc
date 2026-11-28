@@ -349,14 +349,74 @@ func (m MeetingConfig) VideoHintTiming() (learn, check time.Duration) {
 // See docs/calendar-integration-tech-brief.md for the design.
 type CalendarConfig struct {
 	Enabled                 bool                      `toml:"enabled"`
-	Providers               []string                  `toml:"providers"`                  // ["ical"] in v1; auto-populated when empty and ICS entries exist
+	Providers               []string                  `toml:"providers"`                  // "ical", "plugin"; auto-populated when empty from the entries below
 	MatchStartWindowMinutes int                       `toml:"match_start_window_minutes"` // tolerance for session-start ↔ event-start
 	MatchEndWindowBound     bool                      `toml:"match_end_window_bound"`     // false = unbounded (meetings run long)
 	MatchScoreThreshold     int                       `toml:"match_score_threshold"`      // events below this are "no match"
 	CacheTTLSeconds         int                       `toml:"cache_ttl_seconds"`          // in-memory provider-result cache TTL
 	Jev                     JevConfig                 `toml:"jev"`
 	ICal                    []ICalConfig              `toml:"ical"`
+	Plugins                 []CalendarPluginConfig    `toml:"plugin,omitempty"`
 	ParticipantResolver     ParticipantResolverConfig `toml:"participant_resolver"`
+}
+
+// CalendarPluginConfig is one calendar source plug-in: a [[calendar.plugin]]
+// entry. Tomoe asks it for each day's events once a day and caches the
+// answer locally (see docs/calendar.md). There are none by default.
+//
+//	[[calendar.plugin]]
+//	name = "work"                  # runs tomoe-calendar-work
+//	settings = { account = "me" }
+type CalendarPluginConfig struct {
+	// Name names the source in logs, in `tomoe calendar` and its cache
+	// folder: letters, digits, '-' and '_'.
+	Name string `toml:"name"`
+	// Kind is "" or "command", which runs Command; any other is one an
+	// embedding project registered (calendar.Register).
+	Kind string `toml:"kind,omitempty"`
+	// Command is the executable, a name or a path ("~/" allowed). Unset,
+	// Tomoe runs tomoe-calendar-<name> from the plugins folder beside its
+	// own executable, else from PATH. It gets each request on its
+	// standard input, never as arguments.
+	Command string `toml:"command,omitempty"`
+	// TimeoutSeconds bounds one request (default 120).
+	TimeoutSeconds int `toml:"timeout_seconds,omitempty"`
+	// Settings are the plug-in's own, passed through with ${VAR} and
+	// $(command) expanded.
+	Settings map[string]any `toml:"settings,omitempty"`
+	// RefetchOnMiss asks the plug-in for a day again, at most once an hour,
+	// when a meeting recorded that day after the day was fetched matches
+	// nothing (default true): it catches meetings added during the day.
+	RefetchOnMiss *bool `toml:"refetch_on_miss,omitempty"`
+}
+
+// Sources is the kinds of calendar source in use: Providers when it lists
+// any, else every kind with entries ("ical" for [[calendar.ical]], "plugin"
+// for [[calendar.plugin]]), so a user with entries needn't fill in a
+// second knob. Worked out on use rather than at Load, so saving the config
+// from the app doesn't freeze today's list into the file. Nil when
+// calendar is off.
+func (c CalendarConfig) Sources() []string {
+	if !c.Enabled {
+		return nil
+	}
+	if len(c.Providers) > 0 {
+		return c.Providers
+	}
+	var out []string
+	if len(c.ICal) > 0 {
+		out = append(out, "ical")
+	}
+	if len(c.Plugins) > 0 {
+		out = append(out, "plugin")
+	}
+	return out
+}
+
+// Refetches reports whether the entry refetches on a miss (RefetchOnMiss,
+// true when unset).
+func (p CalendarPluginConfig) Refetches() bool {
+	return p.RefetchOnMiss == nil || *p.RefetchOnMiss
 }
 
 // JevConfig holds settings for optional Jev-based topic adjudication.
@@ -580,13 +640,6 @@ func Load(path string) (*Config, error) {
 
 	if err := expandConfig(cfg); err != nil {
 		return nil, fmt.Errorf("expanding config: %w", err)
-	}
-
-	// ICS auto-enable: when calendar is on but the providers list is empty
-	// and the user has configured at least one ICS URL, treat it as
-	// ["ical"]. Saves the user from filling in a second knob.
-	if cfg.Calendar.Enabled && len(cfg.Calendar.Providers) == 0 && len(cfg.Calendar.ICal) > 0 {
-		cfg.Calendar.Providers = []string{"ical"}
 	}
 
 	return cfg, nil
