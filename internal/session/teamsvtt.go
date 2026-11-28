@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"math"
 	"os"
@@ -77,8 +78,10 @@ func ParseTeamsVTT(r io.Reader) ([]TeamsTurn, error) {
 		if vm == nil {
 			continue
 		}
-		speaker := cleanName(vm[1], maxTeamsSpeaker)
-		said := strings.Join(strings.Fields(vttTag.ReplaceAllString(body, " ")), " ")
+		// Tags come out first; then entities (&amp; &lt; &gt; ...) are
+		// decoded, so "&lt;b&gt;" said aloud stays text, not a tag.
+		speaker := cleanName(html.UnescapeString(vm[1]), maxTeamsSpeaker)
+		said := html.UnescapeString(strings.Join(strings.Fields(vttTag.ReplaceAllString(body, " ")), " "))
 		if speaker == "" {
 			continue
 		}
