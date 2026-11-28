@@ -827,6 +827,7 @@ func (a *App) saveWorker() {
 // the session is recoverable even if diarization or the app crashes.
 func (a *App) persistSession(req *saveRequest) {
 	sess := req.sess
+	defer a.autoPublish(sess.ID) // once the final labels are saved
 	coordinator := req.coordinator
 	// The engine lease covers pass-2 refinement only: once the final
 	// segments are in, the rest of the save (audio encoding, JSON,
