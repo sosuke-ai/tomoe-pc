@@ -26,7 +26,8 @@ and `voice_profile_min_meetings` (2). The measurements are in
 `speaker-attribution-research.md`, under "Voice profiles".
 
 The older switch `voice_profiles = true` still means `'local'` when
-`voice_recognition` isn't set, so existing configs are unchanged. The Settings page's
+`voice_recognition` isn't set, so existing configs are unchanged. Upgrading from a
+build before this change: [voice-recognition-migration.md](voice-recognition-migration.md). The Settings page's
 "Voice recognition" toggle writes both keys, so an older build that reads the same
 file agrees with the new one.
 
