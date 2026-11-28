@@ -174,7 +174,7 @@ func (hk *hotkeyManager) handleDetectEvent(evt meeting.MeetingEvent, defaultLang
 		platform := string(evt.Platform)
 		micDevice := hk.app.cfg.Audio.Device
 		monitorDevice := hk.app.cfg.Meeting.MonitorDevice
-		if err := hk.app.StartSession(micDevice, monitorDevice, defaultLang, platform); err != nil {
+		if err := hk.app.startSession(micDevice, monitorDevice, defaultLang, platform, evt.WindowTitle); err != nil {
 			fmt.Printf("Auto-detect meeting start failed: %v\n", err)
 			return
 		}

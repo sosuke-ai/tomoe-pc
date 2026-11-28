@@ -84,6 +84,7 @@ tomoe-pc/
 ├── internal/
 │   ├── audio/              # Audio capture, streaming, monitor sources
 │   ├── backend/            # Wails Go backend (app, events, tray, hotkey)
+│   ├── calendar/           # Calendar enrichment: ICS provider, matcher, local match cache (public seam: top-level calendar/)
 │   ├── clipboard/          # Clipboard write + terminal-aware auto-paste
 │   ├── config/             # TOML config
 │   ├── daemon/             # CLI daemon orchestration
@@ -195,7 +196,10 @@ tomoe voices list                      # List voice profiles and pairs that may 
 
 ## Coding Conventions
 
-- Use `internal/` for all non-main packages — nothing is exported outside the module. **Exception:** the top-level `voiceid/` package is intentionally public; it is the seam external projects use to plug in their own voice recognition `voiceid.Engine` (registered by name, picked with `[meeting] voice_recognition`). The built-in engine lives in `internal/voices`; the pipeline (`internal/diarize`) talks only to the interface
+- Use `internal/` for all non-main packages — nothing is exported outside the module. **Exception:** three top-level packages are intentionally public; each is a seam external projects use to plug in their own implementation:
+  - `calendar/` — calendar enrichment: an embedder's own `calendar.Enricher` or `calendar.ParticipantResolver`. Concrete providers (ICS, the matcher) live under `internal/calendar/`.
+  - `voiceid/` — voice recognition across meetings: an embedder's own `voiceid.Engine` (registered by name, picked with `[meeting] voice_recognition`). The built-in engine lives in `internal/voices`; the pipeline (`internal/diarize`) talks only to the interface.
+  - `publish/` — transcript publishing: an embedder's own `publish.Publisher` (registered by kind, `publish.Register`), plus the wire types of the transcript plug-in protocol (`docs/transcript-plugins.md`). The plug-in runner lives in `internal/publish`.
 - Platform-specific code uses `_linux.go`/`_darwin.go` filename-suffix build constraints (applies to `.go`, `.c`, and `.m` files alike — no explicit `//go:build` comment needed, though the macOS packages add one anyway for clarity). `go build ./...` is not safe to run unscoped on a single platform — it hard-fails the moment it reaches a same-OS-only package (e.g. `cmd/hotkey-test`, an X11-only diagnostic CLI, on macOS). Build/test specific package paths instead, same as the Makefile already does for `./cmd/tomoe`.
 - Audio format: 16kHz mono PCM float32 (Parakeet TDT native input)
 - Config format: TOML via `pelletier/go-toml`

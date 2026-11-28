@@ -12,9 +12,12 @@ import (
 	"github.com/google/uuid"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
+	"github.com/sosuke-ai/tomoe-pc/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/appinit"
 	"github.com/sosuke-ai/tomoe-pc/internal/audio"
 	"github.com/sosuke-ai/tomoe-pc/internal/audiosources"
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
+	"github.com/sosuke-ai/tomoe-pc/internal/calendar/sock"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/diarize"
 	"github.com/sosuke-ai/tomoe-pc/internal/gpu"
@@ -61,6 +64,17 @@ type App struct {
 	// dictRelease ends the current dictation's engine lease.
 	dictRelease func()
 
+	// Calendar enrichment. calendar is the pluggable Enricher — nil disables
+	// enrichment entirely. calendarResolver is an optional post-match hook
+	// that can enrich the participant list on a matched event (e.g. overlay
+	// canonical identity from a directory); nil means "keep whatever the
+	// enricher produced". calendarStore is the ephemeral per-session cache
+	// under $XDG_STATE_HOME/tomoe/calendar. All are populated in Startup
+	// unless an external embedder called SetCalendar / SetCalendarParticipantResolver first.
+	calendar         calendar.Enricher
+	calendarResolver calendar.ParticipantResolver
+	calendarStore    *icalendar.Store
+
 	mu              sync.Mutex
 	recording       bool // meeting recording in progress
 	dictating       bool // dictation recording in progress
@@ -68,6 +82,10 @@ type App struct {
 	dictCancel      context.CancelFunc
 	currentSess     *session.Session
 	videoHintCancel context.CancelFunc
+	// currentWindowTitle is the meeting window's title when the detector
+	// started the current session (see MeetingEvent.WindowTitle); it
+	// travels to persistSession via saveRequest.
+	currentWindowTitle string
 	// segmentsDone is closed once the current session's coordinator has
 	// delivered its last segment and refinement (see emitSessionSegments).
 	segmentsDone <-chan struct{}
@@ -132,6 +150,10 @@ type saveRequest struct {
 	diar         *diarize.SessionDiarizer // nil unless diarizing during the meeting
 	segmentsDone <-chan struct{}          // see App.segmentsDone
 	release      func()                   // ends the session's engine lease; see App.sessionRelease
+	// windowTitle is a snapshot captured at StartSession time (from
+	// MeetingEvent.WindowTitle). Used by calendar enrichment to extract a
+	// meeting URL. Empty when no window title was available.
+	windowTitle string
 }
 
 const saveQueueDepth = 16
@@ -143,6 +165,32 @@ func NewApp() *App {
 		trayMeetCh: make(chan string, 1),
 		saveQueue:  make(chan *saveRequest, saveQueueDepth),
 	}
+}
+
+// SetCalendar installs a calendar.Enricher for post-save enrichment. External
+// projects that embed Tomoe call this before Startup to plug in their own
+// resolver — e.g. a directory service or scheduling system in addition to (or
+// in place of) the built-in ICS provider. When called after Startup, the new
+// enricher takes effect on the next persistSession call.
+//
+// Passing nil disables calendar enrichment entirely.
+func (a *App) SetCalendar(e calendar.Enricher) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calendar = e
+}
+
+// SetCalendarParticipantResolver installs an optional post-match hook that
+// enriches the participant list on a matched event before it is cached and
+// surfaced to the frontend. See calendar.ParticipantResolver for the
+// contract.
+//
+// The resolver runs regardless of which Enricher produced the match; it is
+// composable with SetCalendar. Passing nil removes the hook.
+func (a *App) SetCalendarParticipantResolver(r calendar.ParticipantResolver) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.calendarResolver = r
 }
 
 // InitProgressEvent is "init:progress"'s payload: download progress for
@@ -268,6 +316,30 @@ func (a *App) setupEngines(ctx context.Context, cfg *config.Config, status *mode
 	a.configWatchStop = configWatchStop
 	a.detector = detector
 	a.mu.Unlock()
+
+	// Calendar enrichment. Always construct the local cache store so
+	// existing cached matches can be surfaced. Only build the built-in
+	// enricher when calendar is enabled AND no external embedder has
+	// already installed one via SetCalendar.
+	a.calendarStore = icalendar.NewStore(icalendar.DefaultStoreDir())
+	if a.calendar == nil && cfg.Calendar.Enabled {
+		enricher, err := buildCalendarEnricher(cfg.Calendar)
+		if err != nil {
+			fmt.Printf("Warning: calendar enrichment disabled: %v\n", err)
+		} else {
+			a.calendar = enricher
+		}
+	}
+	// Optional out-of-process participant resolver. Same "external
+	// embedder wins" precedence as the Enricher.
+	if a.calendarResolver == nil && cfg.Calendar.Enabled {
+		resolver, err := sock.New(cfg.Calendar.ParticipantResolver)
+		if err != nil {
+			fmt.Printf("Warning: participant resolver disabled: %v\n", err)
+		} else if resolver != nil {
+			a.calendarResolver = resolver
+		}
+	}
 
 	// Start system tray (after engines are loaded so language menus are correct)
 	StartTrayAsync(a)
@@ -577,6 +649,13 @@ func (a *App) ListAudioSources() ([]AudioSourceView, error) {
 // StartSession begins a new live transcription session.
 // platform is optional — set by auto-detect for meeting title (e.g. "Teams").
 func (a *App) StartSession(micDevice, monitorDevice, lang, platform string) error {
+	return a.startSession(micDevice, monitorDevice, lang, platform, "")
+}
+
+// startSession is StartSession with the meeting window's title, which the
+// meeting detector captures (X11 only, via xdotool) and calendar
+// enrichment extracts a join URL from; "" when unknown.
+func (a *App) startSession(micDevice, monitorDevice, lang, platform, windowTitle string) error {
 	a.fixSignals()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -723,6 +802,7 @@ func (a *App) StartSession(micDevice, monitorDevice, lang, platform string) erro
 		CreatedAt: time.Now(),
 		Sources:   sources,
 	}
+	a.currentWindowTitle = windowTitle
 
 	if md != nil {
 		md.SetSessionLocked(a.currentSess) // a.mu is held, so no timeline is applied before this
@@ -779,8 +859,10 @@ func (a *App) StopSession() (*session.Session, error) {
 	a.meetingDiar = nil
 	release := a.sessionRelease
 	a.sessionRelease = nil
+	windowTitle := a.currentWindowTitle
 	a.recording = false
 	a.currentSess = nil
+	a.currentWindowTitle = ""
 	a.coordinator = nil
 	a.videoHintCancel = nil
 	a.segmentsDone = nil
@@ -808,7 +890,7 @@ func (a *App) StopSession() (*session.Session, error) {
 
 	// Hand off to the serial save worker so the next StartSession can
 	// proceed immediately while encoding + diarization run in the background.
-	a.saveQueue <- &saveRequest{sess: sess, coordinator: coordinator, diar: diar, segmentsDone: segmentsDone, release: release}
+	a.saveQueue <- &saveRequest{sess: sess, coordinator: coordinator, diar: diar, segmentsDone: segmentsDone, release: release, windowTitle: windowTitle}
 
 	return sess, nil
 }
@@ -880,6 +962,11 @@ func (a *App) persistSession(req *saveRequest) {
 		fmt.Printf("Error saving session: %v\n", err)
 	}
 
+	// Calendar enrichment — writes to the ephemeral local cache; never
+	// touches session.json. Failure is logged and swallowed. Before
+	// diarization, so both ways of finishing the save below have it.
+	a.runCalendarEnrichment(sess, req.windowTitle)
+
 	// Refinement: neural diarization in an isolated subprocess (sibling
 	// `tomoe` binary) so sherpa-onnx Process() crashes never reach the
 	// GUI. Retries GPU → GPU → CPU; on success the subprocess overwrites
@@ -911,8 +998,10 @@ func (a *App) persistSession(req *saveRequest) {
 	a.feedSession(livefeed.StateSaved, sess)
 }
 
-// GetSessionList returns all stored sessions.
-func (a *App) GetSessionList() ([]*session.Session, error) {
+// GetSessionList returns all stored sessions, augmented with any cached
+// calendar event via the ephemeral local cache. The calendar_event field is a
+// serialization-time enrichment — never part of session.json on disk.
+func (a *App) GetSessionList() ([]*sessionWithCalendar, error) {
 	a.fixSignals()
 	if a.store == nil {
 		return nil, nil
@@ -921,11 +1010,12 @@ func (a *App) GetSessionList() ([]*session.Session, error) {
 	for _, sess := range sessions {
 		a.showCalendarTitle(sess)
 	}
-	return sessions, err
+	return a.withCalendarSlice(sessions), err
 }
 
-// LoadSession returns a stored session by ID.
-func (a *App) LoadSession(id string) (*session.Session, error) {
+// LoadSession returns a stored session by ID, augmented with any cached
+// calendar event. See GetSessionList.
+func (a *App) LoadSession(id string) (*sessionWithCalendar, error) {
 	a.fixSignals()
 	if a.store == nil {
 		return nil, fmt.Errorf("session store not initialized")
@@ -935,7 +1025,7 @@ func (a *App) LoadSession(id string) (*session.Session, error) {
 		return nil, err
 	}
 	a.showCalendarTitle(sess)
-	return sess, nil
+	return a.withCalendar(sess), nil
 }
 
 // ExportSession exports a session in the specified format and returns the content.
@@ -1120,6 +1210,21 @@ func (a *App) RetranscribeSession(id, lang string) error {
 			fmt.Printf("Re-transcribe: save error: %v\n", err)
 			wailsRuntime.EventsEmit(a.ctx, "session:retranscribe:error", err.Error())
 			return
+		}
+
+		// Refresh the calendar cache entry when it is missing or has no
+		// matched event. Skips when a prior enrichment already succeeded
+		// so a re-transcribe cannot unlink a match the user may have
+		// relied on.
+		if a.calendarStore != nil {
+			existing, _ := a.calendarStore.Load(id)
+			if existing == nil || existing.CalendarEvent == nil {
+				windowTitle := ""
+				if existing != nil {
+					windowTitle = existing.WindowTitle
+				}
+				a.runCalendarEnrichment(sess, windowTitle)
+			}
 		}
 
 		fmt.Printf("Re-transcribed session %s in %s\n", id, lang)
