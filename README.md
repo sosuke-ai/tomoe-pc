@@ -13,7 +13,6 @@ The Linux desktop client for the [Tomoe](https://github.com/sosuke-ai/tomoe) sys
 - **25+ languages** — Parakeet TDT v3 INT8 (25 European languages) + Bengali via Zipformer, with manual language selection via tray sub-menus, GUI dropdown, or session re-transcription
 - **Hotword boosting** — configurable hotwords file to fix misrecognitions (e.g., "claude", "haiku") via modified beam search
 - **Session re-transcription** — re-process any saved session's audio to re-identify speakers via diarization
-- **Transcript plug-ins** — opt-in: send a meeting's transcript to another service through a plug-in written in any language; nothing is sent unless you set one up. Ships a sample for Mark ([`docs/transcript-plugins.md`](docs/transcript-plugins.md))
 - **System tray** — background operation with AppIndicator3 tray icon
 
 ## Quick Start
@@ -76,8 +75,6 @@ tomoe model download --multilingual   # Download base + Bengali models
 tomoe model status                    # Show model info + integrity check
 tomoe session list                    # List all saved sessions
 tomoe session re-transcribe <id>      # Re-process a session's audio (re-identify speakers)
-tomoe session publish <id> [--to X]   # Send a session's transcript to a plug-in set up in config.toml
-tomoe session unpublish <id>          # Delete what was sent
 tomoe session replay <id>             # Compare the default pipeline with your config on a session's audio
 tomoe tune <id> --ref <transcript>    # Find the best speaker-naming settings from a session recorded for tuning
 tomoe devices                         # List audio input devices
@@ -245,6 +242,18 @@ Monitor Capturer → StreamCapturer → VAD → Transcribe(lang) → Embed → C
 | `~/.local/share/tomoe/sessions/` | Saved sessions (JSON + M4A) |
 | `~/.local/share/tomoe/lib/` | GPU libraries (if installed) |
 
+## Plug-ins: send transcripts to other services
+
+Opt-in: nothing leaves your computer unless you set a plug-in up. A plug-in
+sends a meeting's transcript to another service when you run
+`tomoe session publish <id>`, press **Send to** in the Export dialog, or (if
+you choose) after every meeting. Tomoe ships `tomoe-mark`, which sends meetings
+to Mark (Optimizely Opal). `tomoe session export <id> --format vtt` exports
+WebVTT with or without one.
+
+- [Installing and using plug-ins, and tomoe-mark](docs/transcript-plugins.md)
+- [Writing a plug-in in any language](docs/transcript-plugins.md#for-developers)
+
 ## Session Backup
 
 A ready-made rsync/SSH backup script for the sessions directory lives in
@@ -264,7 +273,7 @@ Transcript `session.json` files are kept locally forever. See
   live call; not yet integrated into `cmd/tomoe`. See
   [`docs/macos-support.md`](docs/macos-support.md).
 - **Windows support** — not started.
-- **Post-meeting delivery hooks** — transcripts go to a user-defined command today ([`docs/transcript-plugins.md`](docs/transcript-plugins.md)); still to come: the recording too, and a POST to a configurable web endpoint without a plug-in
+- **Post-meeting delivery hooks** — on meeting completion, push the transcript (and optionally the recording) to an external destination: pipe into a user-defined CLI command, POST to a configurable web endpoint, or both
 
 ## License
 
