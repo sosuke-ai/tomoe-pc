@@ -15,8 +15,9 @@ from conftest import SESSION_ID, request
 
 from opal_agent_sdk import OpalConflictError, OpalNotFoundError, OpalServerError
 from tomoe_mark.protocol import PluginError, Receipt, Request, parse_request
-from tomoe_mark.push import prepare, publish, unpublish, upload_key, Settings
 import json
+
+from tomoe_mark.push import Settings, prepare, publish, unpublish, upload_key
 
 
 @dataclass
@@ -70,6 +71,7 @@ def req(previous: Receipt | None = None, **overrides: Any) -> Request:
 def renamed(title: str) -> dict[str, Any]:
     t = copy.deepcopy(request()["transcript"])
     t["title"] = title
+    t["formats"]["vtt"] = t["formats"]["vtt"].replace("Title: Planning sync", "Title: " + title)
     return t
 
 
@@ -89,7 +91,7 @@ def test_first_upload_sends_title_start_language_and_key() -> None:
     assert sent["started_at"] == datetime(2026, 11, 13, 9, 30, 0, 482910, tzinfo=timezone(timedelta(hours=-5)))
     assert sent["language"] == "en"
     assert sent["idempotency_key"] == receipt.revision
-    assert sent["content"].startswith("WEBVTT\n\n00:00:00.500 --> 00:00:01.750\n<v Robin Vale>Shall we start?\n")
+    assert sent["content"] == request()["transcript"]["formats"]["vtt"]  # Tomoe's WebVTT, as it is
 
 
 def test_unchanged_repush_returns_the_same_copy() -> None:
@@ -115,7 +117,7 @@ def test_changed_repush_replaces_the_earlier_copy() -> None:
 def test_replace_false_keeps_the_earlier_copy() -> None:
     ts = FakeTranscripts()
     first = push(ts)
-    settings = {"you_name": "Robin Vale", "replace": False}
+    settings = {"replace": False}
     second = push(ts, previous=first, settings=settings, transcript=renamed("New title"))
     assert ts.deletes == []
     assert set(ts.live) == {first.id, second.id}
@@ -175,6 +177,15 @@ def test_unpublish() -> None:
     asyncio.run(unpublish(ts, req(previous=first, action="unpublish")))
     with pytest.raises(PluginError):
         asyncio.run(unpublish(ts, req(previous=None, action="unpublish")))
+
+
+def test_no_webvtt_from_tomoe_is_an_error() -> None:
+    ts = FakeTranscripts()
+    old = copy.deepcopy(request()["transcript"])
+    del old["formats"]
+    with pytest.raises(PluginError, match="update Tomoe"):
+        push(ts, transcript=old)
+    assert ts.uploads == []
 
 
 def test_upload_key_is_bounded_and_content_addressed() -> None:

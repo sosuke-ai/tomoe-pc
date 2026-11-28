@@ -73,6 +73,7 @@ def test_stray_prints_stay_off_stdout(capsys: pytest.CaptureFixture[str]) -> Non
 def test_parse_request_reads_go_times_and_ignores_unknown_fields() -> None:
     req = request(previous={"id": "t-1", "revision": "k", "published_at": "2026-11-13T15:00:00Z", "new": 1}, extra=True)
     req["transcript"]["segments"][0]["unknown"] = "x"
+    req["transcript"]["attendees"] = [{"name": "Kai Moreno"}, {"nope": 1}]
     parsed = parse_request(json.dumps(req))
     assert parsed.previous is not None and parsed.previous.id == "t-1" and parsed.previous.revision == "k"
     assert parsed.transcript is not None and parsed.transcript.segments[0].you is True
@@ -84,29 +85,47 @@ def test_parse_request_reads_go_times_and_ignores_unknown_fields() -> None:
     assert parse_time("yesterday") is None
 
 
-def test_preview_sends_nothing() -> None:
+def test_dry_run_sends_nothing(capsys: pytest.CaptureFixture[str]) -> None:
     out = io.StringIO()
-    assert cli.run_preview(io.BytesIO(request_bytes()), out) == 0
+    assert cli.run_dry_run(io.BytesIO(request_bytes()), out) == 0
     text = out.getvalue()
     assert "nothing is sent" in text
-    fields = json.loads(text.split("# content (WebVTT):")[0].split("\n", 1)[1])
+    fields = json.loads(text.split("# content (WebVTT, from Tomoe):")[0].split("\n", 1)[1])
     assert fields["title"] == "Planning sync"
     assert fields["started_at"] == "2026-11-13T14:30:00.482910Z"
-    assert fields["idempotency_key"].startswith("tomoe-")
-    assert "<v Robin Vale>Shall we start?" in text
+    assert fields["idempotency_key"].startswith("tomoe-0b9f6c1e-")
+    assert text.endswith(request()["transcript"]["formats"]["vtt"])
+
+    unpub = json.dumps({"version": 1, "action": "unpublish", "previous": {"id": "tr-9"}}).encode()
+    out = io.StringIO()
+    assert cli.run_dry_run(io.BytesIO(unpub), out) == 0 and "Would delete transcript tr-9" in out.getvalue()
+    assert cli.run_dry_run(io.BytesIO(b"{}"), io.StringIO()) == 1
+    assert "protocol version" in capsys.readouterr().err
+
+
+def test_dry_run_flag(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    def no_network(*a: Any, **k: Any) -> Any:
+        raise AssertionError("--dry-run must not sign in")
+
+    monkeypatch.setattr(auth, "connect", no_network)
+    monkeypatch.setattr(sys, "stdin", io.TextIOWrapper(io.BytesIO(request_bytes())))
+    assert cli.main(["--dry-run"]) == 0
+    assert "<v Robin Vale>Shall we start?</v>" in capsys.readouterr().out
 
 
 def test_config_prints_a_publish_entry(monkeypatch: pytest.MonkeyPatch) -> None:
     tomllib = pytest.importorskip("tomllib")  # Python 3.11+
     monkeypatch.setattr(sys, "argv", ["/opt/venvs/tomoe-mark/bin/tomoe-mark", "config"])
+    monkeypatch.setenv("PATH", "/nonexistent")
     out = io.StringIO()
-    cli.run_config("mark", 'Robin "R" Vale', out)
+    cli.run_config("mark", out)
     entry = tomllib.loads(out.getvalue())["publish"][0]
+    # Not beside Tomoe or on PATH: the entry says where it is.
     assert entry == {
         "name": "mark",
         "command": ["/opt/venvs/tomoe-mark/bin/tomoe-mark"],
         "auto": False,
-        "settings": {"you_name": 'Robin "R" Vale', "profile": "tomoe"},
+        "settings": {"profile": "tomoe"},
     }
 
 

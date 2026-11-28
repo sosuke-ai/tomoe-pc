@@ -119,7 +119,7 @@ def test_publish_through_the_sdk() -> None:
     assert body["language"] == "en"
     assert body["idempotency_key"] == answer["receipt"]["revision"]
     assert body["idempotency_key"].startswith(f"tomoe-{SESSION_ID}-")
-    assert "<v Kai Moreno>Yes. The release --&gt; Friday." in body["content"]
+    assert body["content"] == json.loads(request_bytes())["transcript"]["formats"]["vtt"]
 
 
 def test_repush_after_a_change_and_after_a_delete_in_mark() -> None:

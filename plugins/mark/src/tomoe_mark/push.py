@@ -25,7 +25,6 @@ from typing import Any, Protocol
 from opal_agent_sdk import OpalConflictError, OpalError, OpalNotFoundError
 
 from tomoe_mark.protocol import PluginError, Receipt, Request, Transcript
-from tomoe_mark.vtt import build_vtt, cues, one_line
 
 #: Mark keeps titles of at most 200 characters.
 MAX_TITLE = 200
@@ -55,17 +54,11 @@ class TranscriptsClient(Protocol):
 class Settings:
     """The plug-in's settings (``settings = { ... }`` in Tomoe's config.toml)."""
 
-    you_name: str | None = None
     replace: bool = True
 
     @classmethod
     def from_mapping(cls, data: Mapping[str, Any]) -> Settings:
-        you = data.get("you_name")
-        replace = data.get("replace", True)
-        return cls(
-            you_name=you.strip() if isinstance(you, str) and you.strip() else None,
-            replace=replace is not False,
-        )
+        return cls(replace=data.get("replace", True) is not False)
 
 
 @dataclass(frozen=True)
@@ -93,7 +86,7 @@ class Upload:
 
 
 def title_of(t: Transcript) -> str:
-    title = one_line(t.title)[:MAX_TITLE].strip()
+    title = " ".join(t.title.split())[:MAX_TITLE].strip()
     return title or "Tomoe meeting"
 
 
@@ -112,10 +105,13 @@ def upload_key(session_id: str, content: str, title: str, started_at: datetime |
 
 
 def prepare(t: Transcript, settings: Settings) -> Upload:
-    """What publishing t would send. :class:`PluginError` when there is nothing to send."""
-    if not cues(t):
+    """What publishing t would send: Tomoe's own WebVTT, as it is.
+    :class:`PluginError` when there is nothing to send."""
+    if not any(s.text.strip() for s in t.segments):
         raise PluginError("nothing was said in this session; not sent to Mark")
-    content = build_vtt(t, settings.you_name)
+    if t.vtt is None:
+        raise PluginError("Tomoe sent no WebVTT (transcript.formats.vtt): update Tomoe")
+    content = t.vtt
     title = title_of(t)
     return Upload(
         content=content,

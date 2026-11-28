@@ -1,10 +1,10 @@
 """The ``tomoe-mark`` command.
 
-    tomoe-mark            what Tomoe runs: one request on stdin, one answer on stdout
-    tomoe-mark login      sign in to Mark with your browser (once)
-    tomoe-mark logout     sign out and forget the session
-    tomoe-mark preview    show what a request would upload; sends nothing
-    tomoe-mark config     print the [[publish]] entry for Tomoe's config.toml
+    tomoe-mark              what Tomoe runs: one request on stdin, one answer on stdout
+    tomoe-mark --dry-run    show what a request on stdin would upload; no sign-in, no network
+    tomoe-mark login        sign in to Mark with your browser (once)
+    tomoe-mark logout       sign out and forget the session
+    tomoe-mark config       print the [[publish]] entry for Tomoe's config.toml
 """
 
 from __future__ import annotations
@@ -87,39 +87,45 @@ def run_protocol(stdin: IO[bytes], stdout: IO[str], connect: Connect = auth.conn
     return 1 if error else 0
 
 
-def run_preview(stdin: IO[bytes], stdout: IO[str]) -> int:
-    """Print what publishing a request would upload. Nothing is sent."""
+def run_dry_run(stdin: IO[bytes], stdout: IO[str]) -> int:
+    """Print what a request would do in Mark. Signs in to nothing, sends nothing."""
     try:
         req = parse_request(stdin.read(MAX_REQUEST_BYTES + 1))
+        if req.action == "unpublish":
+            if req.previous is None:
+                raise PluginError("nothing to delete: the request has no previous receipt")
+            print(f"# tomoe-mark --dry-run: nothing is sent. Would delete transcript {req.previous.id} from Mark.", file=stdout)
+            return 0
         if req.action != "publish" or req.transcript is None:
-            raise PluginError("preview needs a publish request (tomoe session publish <id> --dry-run)")
+            raise PluginError(f"unknown action {req.action!r}")
         up = prepare(req.transcript, Settings.from_mapping(req.settings))
     except PluginError as exc:
         print(f"tomoe-mark: {exc}", file=sys.stderr)
         return 1
-    print("# tomoe-mark preview: nothing is sent. A push would upload to Mark:", file=stdout)
+    print("# tomoe-mark --dry-run: nothing is sent. A push would upload to Mark:", file=stdout)
     print(json.dumps(up.describe(), indent=2, ensure_ascii=False), file=stdout)
     if req.previous:
         print(f"# then delete the earlier copy {req.previous.id} if Mark makes a new one", file=stdout)
-    print("# content (WebVTT):", file=stdout)
-    print(up.content, file=stdout)
+    print("# content (WebVTT, from Tomoe):", file=stdout)
+    print(up.content, file=stdout, end="" if up.content.endswith("\n") else "\n")
     return 0
 
 
-def run_config(name: str, you_name: str | None, stdout: IO[str]) -> int:
-    """Print the [[publish]] entry that runs this tomoe-mark."""
+def run_config(name: str, stdout: IO[str]) -> int:
+    """Print the [[publish]] entry for this tomoe-mark."""
     argv0 = sys.argv[0] if sys.argv and sys.argv[0] else "tomoe-mark"
     exe = os.path.abspath(shutil.which(argv0) or argv0)
-    settings = [f"profile = {json.dumps(auth.DEFAULT_PROFILE)}"]
-    if you_name:
-        settings.insert(0, f"you_name = {json.dumps(you_name, ensure_ascii=False)}")
+    found = shutil.which("tomoe-mark")
     print("# Add to ~/.config/tomoe/config.toml. Nothing is sent until you run", file=stdout)
-    print(f"# `tomoe session publish <id> --to {name}` (or set auto = true).", file=stdout)
+    print("# `tomoe session publish <id>` (or set auto = true).", file=stdout)
     print("[[publish]]", file=stdout)
     print(f"name = {json.dumps(name)}", file=stdout)
-    print(f"command = [{json.dumps(exe)}]", file=stdout)
+    if name != "mark" or not found or os.path.abspath(found) != exe:
+        # Tomoe finds tomoe-<name> beside itself or on PATH; else say where.
+        print(f"command = [{json.dumps(exe)}]", file=stdout)
     print("auto = false", file=stdout)
-    print(f"settings = {{ {', '.join(settings)} }}", file=stdout)
+    print(f"settings = {{ profile = {json.dumps(auth.DEFAULT_PROFILE)} }}", file=stdout)
+    print("# Your own lines are named by [output] your_name in the same file.", file=stdout)
     return 0
 
 
@@ -142,6 +148,11 @@ def main(argv: list[str] | None = None) -> int:
         prog="tomoe-mark", description="Send Tomoe meeting transcripts to Mark."
     )
     parser.add_argument("--version", action="version", version=f"tomoe-mark {__version__}")
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="read a request on stdin and print what would be uploaded; no sign-in, no network",
+    )
     sub = parser.add_subparsers(dest="command")
     sub.add_parser("push", help="what Tomoe runs: one request on stdin, one answer on stdout")
     for verb, help_text in (("login", "sign in to Mark with your browser"), ("logout", "sign out")):
@@ -150,18 +161,18 @@ def main(argv: list[str] | None = None) -> int:
         p.add_argument("--base-url", help="Opal API gateway (default: OPAL_BASE_URL, else production)")
         if verb == "login":
             p.add_argument("--force", action="store_true", help="sign in again even with a session")
-    sub.add_parser("preview", help="show what a request on stdin would upload; sends nothing")
     cfg = sub.add_parser("config", help="print the [[publish]] entry for Tomoe's config.toml")
     cfg.add_argument("--name", default="mark", help="the entry's name (default: %(default)s)")
-    cfg.add_argument("--you-name", help="your name, for your own lines (instead of 'You')")
     args = parser.parse_args(argv)
 
+    if args.dry_run:
+        if args.command not in (None, "push"):
+            parser.error("--dry-run goes with a request on stdin, not with " + args.command)
+        return run_dry_run(sys.stdin.buffer, sys.stdout)
     if args.command in (None, "push"):
         return run_protocol(sys.stdin.buffer, sys.stdout)
-    if args.command == "preview":
-        return run_preview(sys.stdin.buffer, sys.stdout)
     if args.command == "config":
-        return run_config(args.name, args.you_name, sys.stdout)
+        return run_config(args.name, sys.stdout)
     args.logout = args.command == "logout"
     args.force = getattr(args, "force", False)
     try:

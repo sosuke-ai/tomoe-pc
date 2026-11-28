@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import copy
 import json
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -10,30 +12,15 @@ import pytest
 SESSION_ID = "0b9f6c1e-0000-4000-8000-000000000001"
 
 
+#: A request exactly as `tomoe session publish <id> --dry-run` printed it, for a
+#: synthetic session (tests/data/request.json).
+FIXTURE = Path(__file__).parent / "data" / "request.json"
+
+
 def request(**overrides: Any) -> dict[str, Any]:
-    """A publish request as Tomoe sends it (protocol v1)."""
-    req: dict[str, Any] = {
-        "version": 1,
-        "action": "publish",
-        "publisher": "mark",
-        "settings": {"you_name": "Robin Vale"},
-        "transcript": {
-            "session_id": SESSION_ID,
-            "title": "Planning sync",
-            "started_at": "2026-11-13T09:30:00.48291-05:00",
-            "ended_at": "2026-11-13T10:00:00-05:00",
-            "duration_seconds": 1800,
-            "platform": "Teams",
-            "language": "en",
-            "attendees": [{"name": "Kai Moreno"}],
-            "segments": [
-                {"start_ms": 500, "end_ms": 1750, "speaker": "You", "you": True, "text": "Shall we start?"},
-                {"start_ms": 2000, "end_ms": 4200, "speaker": "Kai Moreno", "text": "Yes. The release --> Friday."},
-                {"start_ms": 5000, "end_ms": 6000, "speaker": "Person 2", "text": "Sounds good & <fine>."},
-            ],
-        },
-    }
-    req.update(overrides)
+    """A publish request as Tomoe sends it (protocol v1), WebVTT included."""
+    req: dict[str, Any] = json.loads(FIXTURE.read_text())
+    req.update(copy.deepcopy(overrides))
     return req
 
 

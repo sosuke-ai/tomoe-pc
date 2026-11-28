@@ -45,6 +45,8 @@ class Transcript:
     language: str | None = None
     platform: str | None = None
     attendees: tuple[str, ...] = ()
+    #: The meeting as WebVTT, rendered by Tomoe (``formats.vtt``).
+    vtt: str | None = None
 
 
 @dataclass(frozen=True)
@@ -142,6 +144,8 @@ def _transcript(data: Any) -> Transcript:
     attendees = tuple(
         _str(p, "name") for p in (people if isinstance(people, list) else ()) if isinstance(p, Mapping)
     )
+    formats = data.get("formats")
+    vtt = formats.get("vtt") if isinstance(formats, Mapping) else None
     return Transcript(
         session_id=session_id,
         title=_str(data, "title"),
@@ -150,6 +154,7 @@ def _transcript(data: Any) -> Transcript:
         language=_str(data, "language") or None,
         platform=_str(data, "platform") or None,
         attendees=tuple(a for a in attendees if a),
+        vtt=vtt if isinstance(vtt, str) and vtt.strip() else None,
     )
 
 
