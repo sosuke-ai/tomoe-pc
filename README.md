@@ -252,6 +252,18 @@ Monitor Capturer → StreamCapturer → VAD → Transcribe(lang) → Embed → C
 | `~/.local/share/tomoe/voices/` | Voice profiles (only with `voice_recognition = 'local'`; fingerprints, no audio) |
 | `~/.local/share/tomoe/lib/` | GPU libraries (if installed) |
 
+## Plug-ins: send transcripts to other services
+
+Opt-in: nothing leaves your computer unless you set a plug-in up. A plug-in
+sends a meeting's transcript to another service when you run
+`tomoe session publish <id>`, press **Send to** in the Export dialog, or (if
+you choose) after every meeting. Tomoe ships `tomoe-mark`, which sends meetings
+to Mark (Optimizely Opal). `tomoe session export <id> --format vtt` exports
+WebVTT with or without one.
+
+- [Installing and using plug-ins, and tomoe-mark](docs/transcript-plugins.md)
+- [Writing a plug-in in any language](docs/transcript-plugins.md#for-developers)
+
 ## Session Backup
 
 A ready-made rsync/SSH backup script for the sessions directory lives in

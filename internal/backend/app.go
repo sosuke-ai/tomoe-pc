@@ -827,6 +827,7 @@ func (a *App) saveWorker() {
 // the session is recoverable even if diarization or the app crashes.
 func (a *App) persistSession(req *saveRequest) {
 	sess := req.sess
+	defer a.autoPublish(sess.ID) // once the final labels are saved
 	coordinator := req.coordinator
 	// The engine lease covers pass-2 refinement only: once the final
 	// segments are in, the rest of the save (audio encoding, JSON,
@@ -956,6 +957,8 @@ func (a *App) ExportSession(id, format string) (string, error) {
 		err = session.ExportPlainText(sess, w)
 	case "srt":
 		err = session.ExportSRT(sess, w)
+	case "vtt":
+		err = session.ExportVTT(sess, w, session.VTTOptions{YourName: a.yourName(), Note: true})
 	default:
 		return "", fmt.Errorf("unsupported format: %s", format)
 	}

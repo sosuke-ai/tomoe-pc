@@ -18,6 +18,7 @@ type Config struct {
 	Audio         AudioConfig         `toml:"audio"`
 	Transcription TranscriptionConfig `toml:"transcription"`
 	Output        OutputConfig        `toml:"output"`
+	Publish       []PublishConfig     `toml:"publish,omitempty"`
 	Meeting       MeetingConfig       `toml:"meeting"`
 	Multilingual  MultilingualConfig  `toml:"multilingual"`
 }
@@ -67,6 +68,9 @@ type OutputConfig struct {
 	AutoPaste      bool    `toml:"auto_paste"`
 	Clipboard      bool    `toml:"clipboard"`
 	SilenceTimeout float64 `toml:"silence_timeout"` // auto-stop dictation after N seconds of silence (0=disabled)
+	// YourName names your own lines (your microphone's "You") in WebVTT
+	// exports and in transcripts sent to plug-ins; "" keeps "You".
+	YourName string `toml:"your_name,omitempty"`
 }
 
 // MultilingualConfig holds multilingual transcription settings.

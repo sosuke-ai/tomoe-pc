@@ -709,6 +709,7 @@ func (d *Daemon) saveMeetingAsync(ms *meetingState) {
 	if d.store == nil {
 		return
 	}
+	defer d.autoPublish(ms.session.ID) // once the final labels are saved
 
 	// Save audio as M4A
 	var tracks [][]float32
