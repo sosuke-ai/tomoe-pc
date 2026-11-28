@@ -306,6 +306,9 @@ var statusCmd = &cobra.Command{
 				fmt.Printf("  Hotwords:    %s (score: %.1f)\n",
 					cfg.Transcription.HotwordsFile, cfg.Transcription.HotwordsScore)
 			}
+			for _, line := range icalendar.Describe(cfg.Calendar, nil) {
+				fmt.Printf("  %s\n", line)
+			}
 		} else {
 			fmt.Printf("Config: not found (run 'tomoe init')\n")
 		}
