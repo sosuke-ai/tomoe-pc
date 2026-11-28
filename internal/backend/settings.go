@@ -49,7 +49,7 @@ func (a *App) ApplySettings(cfg config.Config) (*ApplyResult, error) {
 	a.mu.Lock()
 	if a.cfg == nil {
 		a.mu.Unlock()
-		return nil, fmt.Errorf("Tomoe is still starting up; try again in a moment")
+		return nil, fmt.Errorf("Tomoe is still starting up; try again in a moment") //nolint:staticcheck // ST1005: shown to the user; "Tomoe" is a proper noun
 	}
 	plan := planApply(a.cfg, next)
 	if plan.reloadEngines {

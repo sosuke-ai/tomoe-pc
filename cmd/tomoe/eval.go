@@ -950,7 +950,7 @@ func writeEvalOutputs(dir string, r *evalReport, ref *eval.Reference, initial, r
 			}
 		}
 		labels := run.final
-		mapping := map[string]string{}
+		var mapping map[string]string
 		if run.SpeakersFinal != nil {
 			mapping = run.SpeakersFinal.Mapping
 		} else {

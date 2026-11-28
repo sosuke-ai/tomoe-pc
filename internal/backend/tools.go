@@ -153,7 +153,7 @@ func (a *App) downloadModels(id string) (string, error) {
 	cfg := a.cfg
 	a.mu.Unlock()
 	if cfg == nil {
-		return "", fmt.Errorf("Tomoe is still starting up")
+		return "", fmt.Errorf("Tomoe is still starting up") //nolint:staticcheck // ST1005: shown to the user; "Tomoe" is a proper noun
 	}
 	progress := func(step string, downloaded, total int64) {
 		wailsRuntime.EventsEmit(a.ctx, "tools:progress", ToolProgressEvent{ID: id, Message: step, Downloaded: downloaded, Total: total})
