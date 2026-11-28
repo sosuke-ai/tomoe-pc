@@ -1,0 +1,147 @@
+name: Plugins
+
+# Builds Tomoe's transcript plug-ins (tomoe-mark, the Mark plug-in) as one
+# self-contained executable each for Linux x86_64 and macOS arm64, tests
+# them, and uploads them as artifacts. It publishes nothing: a release
+# workflow calls it and attaches the artifacts.
+#
+#   uses: ./.github/workflows/plugins.yml
+#   with:
+#     version: 1.2.0      # what `tomoe-mark --version` says; empty: pyproject's
+#
+# Artifacts (each holds exactly one file):
+#   tomoe-mark-linux-x86_64          tomoe-mark   (built on ubuntu-22.04: glibc 2.35+)
+#   tomoe-mark-macos-arm64           tomoe-mark   (ad-hoc signed)
+#   tomoe-mark-linux-x86_64-sha256   tomoe-mark-linux-x86_64.sha256
+#   tomoe-mark-macos-arm64-sha256    tomoe-mark-macos-arm64.sha256
+#
+# Builds are reproducible from pinned inputs: Python 3.12 and
+# plugins/mark/requirements-build.lock (every package pinned and hashed,
+# PyInstaller and opal-agent-sdk included), installed from PyPI only.
+on:
+  workflow_call:
+    inputs:
+      version:
+        description: "Version baked into tomoe-mark --version; empty uses plugins/mark/pyproject.toml's"
+        type: string
+        required: false
+        default: ""
+    outputs:
+      version:
+        description: "The version baked into the binaries"
+        value: ${{ jobs.version.outputs.version }}
+      linux-artifact:
+        description: "Artifact holding the Linux x86_64 tomoe-mark"
+        value: ${{ jobs.version.outputs.linux-artifact }}
+      macos-artifact:
+        description: "Artifact holding the macOS arm64 tomoe-mark"
+        value: ${{ jobs.version.outputs.macos-artifact }}
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version baked into tomoe-mark --version; empty uses plugins/mark/pyproject.toml's"
+        type: string
+        required: false
+        default: ""
+  pull_request:
+    paths:
+      - "plugins/**"
+      - ".github/workflows/plugins.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  version:
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      linux-artifact: tomoe-mark-linux-x86_64
+      macos-artifact: tomoe-mark-macos-arm64
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - id: v
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+        run: |
+          set -euo pipefail
+          version=${INPUT_VERSION:-$(sed -n 's/^version = "\(.*\)"$/\1/p' plugins/mark/pyproject.toml | head -1)}
+          case $version in '' | *[!A-Za-z0-9._+-]*) echo "bad version '$version'" >&2; exit 1;; esac
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tomoe-mark $version"
+
+  tomoe-mark:
+    needs: version
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # 22.04's glibc (2.35) is the oldest the binary then needs.
+          - os: ubuntu-22.04
+            artifact: tomoe-mark-linux-x86_64
+          # macos-15 is Apple silicon (arm64).
+          - os: macos-15
+            artifact: tomoe-mark-macos-arm64
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        working-directory: plugins/mark
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Install the pinned build tools (PyPI only, hashes checked)
+        run: |
+          python -m pip install --index-url https://pypi.org/simple \
+            --require-hashes --no-deps -r requirements-build.lock
+          python -m pip check
+
+      - name: Test
+        run: python -m pytest
+
+      - name: Build
+        run: PYTHON=python ./build.sh "$VERSION"
+
+      - name: Sign (ad hoc)
+        if: runner.os == 'macOS'
+        run: |
+          codesign --force --sign - dist/tomoe-mark
+          codesign --verify --strict --verbose=2 dist/tomoe-mark
+
+      - name: Smoke test (--version, --dry-run; no sign-in, no network)
+        run: ./smoke.sh dist/tomoe-mark "$VERSION"
+
+      - name: Startup time and size
+        run: |
+          ls -l dist/tomoe-mark
+          time dist/tomoe-mark --version
+
+      - name: Checksum
+        run: |
+          mkdir -p out/bin out/sum
+          cp dist/tomoe-mark out/bin/tomoe-mark
+          (cd out/bin && shasum -a 256 tomoe-mark) > "out/sum/${{ matrix.artifact }}.sha256"
+          cat "out/sum/${{ matrix.artifact }}.sha256"
+
+      - name: Upload the executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}
+          path: plugins/mark/out/bin/tomoe-mark
+          if-no-files-found: error
+
+      - name: Upload its checksum
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.artifact }}-sha256
+          path: plugins/mark/out/sum/${{ matrix.artifact }}.sha256
+          if-no-files-found: error

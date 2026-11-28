@@ -254,6 +254,26 @@ clean: ## Remove build artifacts
 	rm -f $(BINARY) $(GUI_BINARY)
 	rm -rf dist/ coverage.out coverage.html
 
+## Plug-ins ───────────────────────────────────────────────────────────
+
+.PHONY: plugin-mark-venv plugin-mark
+
+# The Mark plug-in's development venv, and the version its binary reports
+# (empty: plugins/mark/pyproject.toml's).
+MARK_VENV      ?= plugins/mark/.venv
+PLUGIN_VERSION ?=
+
+plugin-mark-venv: ## Make the tomoe-mark dev venv (MARK_VENV) from its hashed lock, from PyPI only
+	python3 -m venv $(MARK_VENV)
+	PIP_CONFIG_FILE=/dev/null $(MARK_VENV)/bin/pip install --index-url https://pypi.org/simple \
+		--require-hashes --no-deps -r plugins/mark/requirements-build.lock
+
+plugin-mark: ## Test and build plugins/mark/dist/tomoe-mark, one self-contained executable
+	@test -x $(MARK_VENV)/bin/python || { echo "no venv at $(MARK_VENV): run 'make plugin-mark-venv'"; exit 1; }
+	cd plugins/mark && $(abspath $(MARK_VENV))/bin/python -m pytest
+	cd plugins/mark && PYTHON=$(abspath $(MARK_VENV))/bin/python ./build.sh $(PLUGIN_VERSION)
+	cd plugins/mark && ./smoke.sh dist/tomoe-mark $(PLUGIN_VERSION)
+
 ## Model ──────────────────────────────────────────────────────────────
 
 download-model: build ## Download Parakeet TDT INT8 + Silero VAD + speaker models (+ English streaming Zipformer if two_pass is on)

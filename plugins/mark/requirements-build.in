@@ -1,0 +1,7 @@
+# What builds and tests tomoe-mark, pinned. Regenerate the lock with:
+#   uv pip compile --universal --python-version 3.12 --generate-hashes \
+#     --no-config --index-url https://pypi.org/simple \
+#     -o requirements-build.lock requirements-build.in
+opal-agent-sdk==0.14.0
+pyinstaller==6.22.3
+pytest==9.2.0
