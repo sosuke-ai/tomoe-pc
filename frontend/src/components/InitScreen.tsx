@@ -12,7 +12,7 @@ function formatBytes(n: number): string {
 // same GPU-detect, config-generate, model-download flow the CLI's
 // `tomoe`/`tomoe init` runs, driven here by init:progress/init:done/
 // init:failed events rather than terminal output. Models are a one-time
-// ~690MB download, so this is what a genuine first launch looks like;
+// ~2.3GB download, so this is what a genuine first launch looks like;
 // on every later launch these events fire and resolve near-instantly
 // (each step's already-present check is a no-op), so this screen is
 // only ever visible for a moment.
@@ -66,7 +66,7 @@ export default function InitScreen() {
             <p className="init-detail">
               {progress && progress.total > 0
                 ? `${formatBytes(progress.downloaded)} / ${formatBytes(progress.total)} (${pct}%)`
-                : 'This only happens once — downloading the speech models (about 690MB).'}
+                : 'This only happens once — downloading the speech models (about 2.3 GB with the default settings).'}
             </p>
           </>
         )}

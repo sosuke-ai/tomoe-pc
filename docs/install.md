@@ -80,8 +80,7 @@ supported. 16 GB of memory is comfortable; on 8 GB, see [Memory](#memory).
 
 1. Open Tomoe from Applications or Launchpad.
 2. A **Setting up Tomoe** screen downloads the speech models. This is about
-   **2.3 GB** (the screen's "about 690MB" is out of date) and happens only
-   once.
+   **2.3 GB** and happens only once.
 3. The main window appears when the download finishes. Tomoe's menu-bar icon,
    a white circle that turns red while recording, has Start Dictation, Start
    Meeting and Quit.

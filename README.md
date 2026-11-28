@@ -32,7 +32,7 @@ make dev-tools
 # Build CLI + GUI
 make build
 
-# First run — auto-detects system, creates config, downloads models (~690MB)
+# First run — auto-detects system, creates config, downloads models (~2.3GB)
 ./tomoe
 
 # Or launch the GUI

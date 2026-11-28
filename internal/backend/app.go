@@ -159,7 +159,7 @@ type InitProgressEvent struct {
 // setup (see runInit) in the background so the window appears
 // immediately: the frontend shows an init screen driven by
 // init:progress/init:done/init:failed events until it completes, rather
-// than this call blocking Wails' own startup on what can be a ~690MB
+// than this call blocking Wails' own startup on what can be a ~2.3GB
 // download.
 func (a *App) Startup(ctx context.Context) {
 	a.ctx = ctx
