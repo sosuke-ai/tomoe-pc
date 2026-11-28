@@ -117,12 +117,27 @@ func TestSessionPublish(t *testing.T) {
 		t.Errorf("receipt = %+v", kept)
 	}
 
-	// Sent already: named again without --replace, it isn't sent, and says
-	// what replacing would do.
+	// Sent already and unchanged: up to date, nothing sent.
+	out.Reset()
+	if err := publishSessions(ctx, &out, &logw, []string{older}, "", nil, false, false); err != nil {
+		t.Errorf("an unchanged session sent before: %v", err)
+	}
+	if !strings.HasPrefix(out.String(), `mark: up to date: "Retro" was sent on `) {
+		t.Errorf("output = %q", out.String())
+	}
+
+	// Changed since: named again without --replace, it isn't sent, and
+	// says what replacing would do.
+	store := session.NewStore(config.SessionDir())
+	sess, _ := store.Load(older)
+	sess.Segments[0].Speaker = "Robin"
+	if err := store.Save(sess); err != nil {
+		t.Fatal(err)
+	}
 	out.Reset()
 	err := publishSessions(ctx, &out, &logw, []string{older}, "", nil, false, false)
 	if err == nil || err.Error() != "1 already sent; nothing was replaced" {
-		t.Errorf("a named session sent before, no --replace: %v", err)
+		t.Errorf("a named session changed since it was sent, no --replace: %v", err)
 	}
 	if !strings.Contains(out.String(), "mark: not sent: already sent on ") || !strings.Contains(out.String(), "Add --replace to send again; "+ipublish.ReplaceWarning) {
 		t.Errorf("output = %q", out.String())
@@ -148,7 +163,8 @@ func TestSessionPublish(t *testing.T) {
 		t.Fatal(err)
 	}
 	reqs = requestsIn(t, calls)
-	if len(reqs) != 3 || reqs[2].Transcript.SessionID != older || reqs[2].Previous == nil || reqs[2].Previous.ID != "remote-1" {
+	if len(reqs) != 3 || reqs[2].Transcript.SessionID != older || reqs[2].Previous == nil || reqs[2].Previous.ID != "remote-1" ||
+		reqs[2].Transcript.Segments[0].Speaker != "Robin" {
 		t.Errorf("after --replace: %d requests: %+v", len(reqs), reqs)
 	}
 

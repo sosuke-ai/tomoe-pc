@@ -2,6 +2,9 @@ package publish
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -91,6 +94,9 @@ type Result struct {
 	// Replaced: an earlier push of this session to this target was handed
 	// to the publisher to update or replace.
 	Replaced bool
+	// UpToDate: the session was sent before and hasn't changed since, so
+	// nothing was sent; Receipt is that earlier push's.
+	UpToDate bool
 	Err      error
 }
 
@@ -98,9 +104,9 @@ type Result struct {
 // to send.
 var ErrNothingSaid = errors.New("nothing was said in this session")
 
-// ErrAlreadySent is a session sent to the target before, pushed without
-// asking to replace that copy: a session goes out once unless the user
-// sends it again on purpose.
+// ErrAlreadySent is a session sent to the target before and changed since,
+// pushed without asking to replace that copy: a session goes out once
+// unless the user sends it again on purpose.
 var ErrAlreadySent = errors.New("already sent")
 
 // ReplaceWarning is what sending a session again does, for the user to
@@ -182,9 +188,10 @@ func (r *Runner) Request(id string, t Target) (publish.Request, error) {
 
 // Publish pushes the session with this id to each of targets and keeps
 // each receipt. A target it was sent to before gets it again only with
-// replace (see ReplaceWarning); otherwise its Result is ErrAlreadySent.
-// Only reading the session can fail as a whole; each target's own failure
-// is in its Result.
+// replace (see ReplaceWarning). Without, its Result is UpToDate when the
+// session hasn't changed since, else ErrAlreadySent; nothing is sent
+// either way. Only reading the session can fail as a whole; each target's
+// own failure is in its Result.
 func (r *Runner) Publish(ctx context.Context, id string, targets []Target, replace bool) ([]Result, error) {
 	tr, err := r.load(id)
 	if err != nil {
@@ -198,41 +205,72 @@ func (r *Runner) Publish(ctx context.Context, id string, targets []Target, repla
 			results = append(results, res)
 			continue
 		}
-		res.Receipt, res.Replaced, res.Err = r.publishOne(ctx, tr, t, replace)
-		results = append(results, res)
+		results = append(results, r.publishOne(ctx, tr, t, replace, res))
 	}
 	return results, nil
 }
 
-func (r *Runner) publishOne(ctx context.Context, tr publish.Transcript, t Target, replace bool) (publish.Receipt, bool, error) {
+func (r *Runner) publishOne(ctx context.Context, tr publish.Transcript, t Target, replace bool, res Result) Result {
 	unlock, err := r.lock(tr.SessionID, t.Name)
 	if err != nil {
-		return publish.Receipt{}, false, err
+		res.Err = err
+		return res
 	}
 	defer unlock()
 	prev, err := r.Receipts.Load(tr.SessionID, t.Name)
 	if err != nil {
-		return publish.Receipt{}, false, err
+		res.Err = err
+		return res
 	}
+	digest := Digest(tr)
 	if prev != nil && !replace {
-		return *prev, false, fmt.Errorf("%w on %s (id %s)", ErrAlreadySent, prev.PublishedAt.Local().Format("2006-01-02 15:04"), prev.ID)
+		res.Receipt = *prev
+		if prev.Digest == digest {
+			res.UpToDate = true
+		} else {
+			res.Err = fmt.Errorf("%w on %s (id %s), and it has changed since", ErrAlreadySent, sentAt(*prev), prev.ID)
+		}
+		return res
 	}
+	res.Replaced = prev != nil
 	ctx, cancel := context.WithTimeout(ctx, t.Timeout)
 	defer cancel()
 	rec, err := t.Publisher.Publish(ctx, tr, prev)
 	if err != nil {
-		return publish.Receipt{}, prev != nil, err
+		res.Err = err
+		return res
 	}
 	if strings.TrimSpace(rec.ID) == "" {
-		return publish.Receipt{}, prev != nil, errors.New("returned a receipt without an id")
+		res.Err = errors.New("returned a receipt without an id")
+		return res
 	}
 	rec.Publisher = t.Name
 	rec.SessionID = tr.SessionID
 	rec.PublishedAt = time.Now().UTC().Truncate(time.Second)
+	rec.Digest = digest
+	res.Receipt = rec
 	if err := r.Receipts.Save(rec); err != nil {
-		return rec, prev != nil, fmt.Errorf("sent, but keeping the receipt failed (a later push may make a second copy): %w", err)
+		res.Err = fmt.Errorf("sent, but keeping the receipt failed (a later push may make a second copy): %w", err)
 	}
-	return rec, prev != nil, nil
+	return res
+}
+
+// Digest identifies a transcript as sent: a SHA-256 of its JSON.
+func Digest(tr publish.Transcript) string {
+	data, err := json.Marshal(tr)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:])
+}
+
+// Transcript is the session with this id as publishers would get it.
+func (r *Runner) Transcript(id string) (publish.Transcript, error) { return r.load(id) }
+
+// sentAt is when a receipt's push happened, in local time.
+func sentAt(rec publish.Receipt) string {
+	return rec.PublishedAt.Local().Format("2006-01-02 15:04")
 }
 
 // Unpublish takes back the session's pushes to each of targets that has a
@@ -350,6 +388,9 @@ func Auto(ctx context.Context, sessionID string, log io.Writer) {
 func Describe(res Result) string {
 	if res.Err != nil {
 		return "not sent: " + res.Err.Error()
+	}
+	if res.UpToDate {
+		return fmt.Sprintf("up to date: %q was sent on %s (id %s) and hasn't changed since", res.Title, sentAt(res.Receipt), res.Receipt.ID)
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "sent %q", res.Title)

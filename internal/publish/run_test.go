@@ -104,16 +104,37 @@ func TestRunnerPublishKeepsReceiptsAndHandsThemBack(t *testing.T) {
 		t.Errorf("pushed transcript = %+v", rec.pushes[0])
 	}
 
-	// Without replace, a session already sent isn't sent again.
+	// Without replace, an unchanged session sent before is up to date:
+	// nothing is sent.
 	results, err := r.Publish(context.Background(), sess.ID, r.Targets, false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !errors.Is(results[0].Err, ErrAlreadySent) || len(rec.pushes) != 2 {
-		t.Errorf("a third push without replace: %v, %d pushes", results[0].Err, len(rec.pushes))
+	if res := results[0]; !res.UpToDate || res.Err != nil || len(rec.pushes) != 2 || res.Receipt.ID != sess.ID+"-copy" {
+		t.Errorf("an unchanged push without replace: %+v, %d pushes", res, len(rec.pushes))
 	}
-	if !strings.HasPrefix(Describe(results[0]), "not sent: already sent on ") || !strings.Contains(Describe(results[0]), "(id "+sess.ID+"-copy)") {
-		t.Errorf("Describe = %q", Describe(results[0]))
+	if d := Describe(results[0]); !strings.HasPrefix(d, `up to date: "`+sess.Title+`" was sent on `) {
+		t.Errorf("Describe = %q", d)
+	}
+
+	// Changed since (a rename), it needs replace.
+	sess.Title, sess.TitleSet = "Renamed", true
+	if err := session.NewStore(r.SessionsDir).Save(sess); err != nil {
+		t.Fatal(err)
+	}
+	results, _ = r.Publish(context.Background(), sess.ID, r.Targets, false)
+	if !errors.Is(results[0].Err, ErrAlreadySent) || len(rec.pushes) != 2 {
+		t.Errorf("a changed push without replace: %v, %d pushes", results[0].Err, len(rec.pushes))
+	}
+	if d := Describe(results[0]); !strings.HasPrefix(d, "not sent: already sent on ") || !strings.HasSuffix(d, "(id "+sess.ID+"-copy), and it has changed since") {
+		t.Errorf("Describe = %q", d)
+	}
+	results, _ = r.Publish(context.Background(), sess.ID, r.Targets, true)
+	if res := results[0]; res.Err != nil || !res.Replaced || len(rec.pushes) != 3 || rec.pushes[2].Title != "Renamed" {
+		t.Errorf("a changed push with replace: %+v, %d pushes", res, len(rec.pushes))
+	}
+	if kept, _ := r.Receipts.Load(sess.ID, "wiki"); kept == nil || kept.Digest != Digest(rec.pushes[2]) {
+		t.Errorf("the receipt should carry the digest of what was sent: %+v", kept)
 	}
 }
 
@@ -282,6 +303,11 @@ func TestAuto(t *testing.T) {
 	log := &syncBuffer{}
 	Auto(context.Background(), sess.ID, log)
 	Auto(context.Background(), sess.ID, log) // saved again: not sent again
+	sess.Title, sess.TitleSet = "Renamed", true
+	if err := session.NewStore(config.SessionDir()).Save(sess); err != nil {
+		t.Fatal(err)
+	}
+	Auto(context.Background(), sess.ID, log) // changed: still not sent again
 
 	if _, err := os.Stat(ran + "-auto"); err != nil {
 		t.Errorf("the auto publisher didn't run: %v (log %q)", err, log.String())
@@ -294,6 +320,7 @@ func TestAuto(t *testing.T) {
 		t.Errorf("auto receipt = %+v, %v", kept, err)
 	}
 	if !strings.Contains(log.String(), `publish auto: session `+sess.ID+`: sent "Teams Meeting 2026-11-13 09:30" (id t-auto): uploaded`) ||
+		!strings.Contains(log.String(), `publish auto: session `+sess.ID+`: up to date: `) ||
 		!strings.Contains(log.String(), `publish auto: session `+sess.ID+`: not sent: already sent on `) {
 		t.Errorf("log = %q", log.String())
 	}
