@@ -32,11 +32,11 @@ const liveAbsorbAge = 20.0
 
 // foldSmallSpeakers returns tl's turns with every speaker that has spoken
 // less than minSeconds in all, and started at least liveFoldAge before
-// tl.Through, given to the speaker with minSeconds or more whose voice is
-// most like theirs (tl.Voices). Times are tl's (stream time). Speakers
-// without a voice, and every speaker when none is that large, are left
-// as they are.
-func foldSmallSpeakers(tl Timeline, minSeconds float64) []session.DiarizeSegment {
+// through (in the turns' time), given to the speaker with minSeconds or
+// more whose voice is most like theirs (tl.Voices). Speakers keep reports
+// true for (the user named them), speakers without a voice, and every
+// speaker when none is that large are left as they are.
+func foldSmallSpeakers(tl Timeline, through, minSeconds float64, keep func(speaker int) bool) []session.DiarizeSegment {
 	if minSeconds <= 0 || len(tl.Turns) == 0 {
 		return tl.Turns
 	}
@@ -61,7 +61,7 @@ func foldSmallSpeakers(tl Timeline, minSeconds float64) []session.DiarizeSegment
 	}
 	into := map[int]int{}
 	for k, s := range spoke {
-		if s >= minSeconds || tl.Through-first[k] < liveFoldAge {
+		if s >= minSeconds || through-first[k] < liveFoldAge || (keep != nil && keep(k)) {
 			continue
 		}
 		c := tl.Voices[k].Centroid()

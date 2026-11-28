@@ -15,6 +15,8 @@ func voiceOf(v ...float32) voices.Voice {
 	return x
 }
 
+func nWords(n int) string { return strings.TrimSpace(strings.Repeat("w ", n)) }
+
 func TestFoldSmallSpeakers(t *testing.T) {
 	tl := Timeline{
 		Turns: []session.DiarizeSegment{
@@ -31,7 +33,7 @@ func TestFoldSmallSpeakers(t *testing.T) {
 		},
 		Through: 60,
 	}
-	got := foldSmallSpeakers(tl, 2)
+	got := foldSmallSpeakers(tl, 60, 2, nil)
 	want := []int{0, 1, 1, 3}
 	for i, g := range got {
 		if g.Speaker != want[i] {
@@ -41,16 +43,17 @@ func TestFoldSmallSpeakers(t *testing.T) {
 	if tl.Turns[1].Speaker != 2 {
 		t.Error("the timeline's own turns changed")
 	}
-	if got := foldSmallSpeakers(tl, 0); got[1].Speaker != 2 {
+	if got := foldSmallSpeakers(tl, 60, 2, func(k int) bool { return k == 2 }); got[1].Speaker != 2 {
+		t.Error("a speaker the user named was folded")
+	}
+	if got := foldSmallSpeakers(tl, 60, 0, nil); got[1].Speaker != 2 {
 		t.Error("minSeconds 0 folded a speaker")
 	}
 	// Nobody large enough: nothing to fold into.
-	if got := foldSmallSpeakers(tl, 100); got[1].Speaker != 2 {
+	if got := foldSmallSpeakers(tl, 60, 100, nil); got[1].Speaker != 2 {
 		t.Error("folded with no speaker of minSeconds")
 	}
 }
-
-func nWords(n int) string { return strings.TrimSpace(strings.Repeat("w ", n)) }
 
 func TestAbsorbSmallLabels(t *testing.T) {
 	segs := []session.Segment{
@@ -71,55 +74,94 @@ func TestAbsorbSmallLabels(t *testing.T) {
 	}
 }
 
-func TestApplyFoldsLive(t *testing.T) {
+// liveFixture is a minute of meeting: two people, a 1 s flicker of a voice
+// like the first one's at 31 s, and at 66 s someone new who has said only
+// a few words.
+func liveFixture() (Timeline, func() []session.Segment) {
 	tl := Timeline{
 		Turns: []session.DiarizeSegment{
 			{Start: 0, End: 30, Speaker: 0},
-			{Start: 31, End: 32, Speaker: 4}, // a 1 s flicker of a voice like speaker 0's
+			{Start: 31, End: 32, Speaker: 4},
 			{Start: 33, End: 60, Speaker: 1},
+			{Start: 66, End: 67, Speaker: 6},
 		},
-		Labels:  map[int]string{0: "Person 1", 1: "Person 2", 4: "Person 5"},
-		Voices:  map[int]voices.Voice{0: voiceOf(1, 0), 1: voiceOf(0, 1), 4: voiceOf(0.9, 0.1)},
+		Labels:  map[int]string{0: "Person 1", 1: "Person 2", 4: "Person 5", 6: "Person 7"},
+		Voices:  map[int]voices.Voice{0: voiceOf(1, 0), 1: voiceOf(0, 1), 4: voiceOf(0.9, 0.1), 6: voiceOf(0.8, 0.2)},
 		Through: 70,
 	}
-	newSegs := func() []session.Segment {
+	segs := func() []session.Segment {
 		return []session.Segment{
 			{Speaker: NewSpeakerLabel, LiveSpeaker: "Person 3", Text: nWords(40), StartTime: 2, EndTime: 28, Source: "monitor"},
 			{Speaker: NewSpeakerLabel, LiveSpeaker: "Person 3", Text: nWords(3), StartTime: 31, EndTime: 32, Source: "monitor"},
 			{Speaker: NewSpeakerLabel, LiveSpeaker: "Person 4", Text: nWords(40), StartTime: 34, EndTime: 59, Source: "monitor"},
+			{Speaker: NewSpeakerLabel, LiveSpeaker: "Person 8", Text: nWords(4), StartTime: 66, EndTime: 67, Source: "monitor"},
 		}
 	}
+	return tl, segs
+}
+
+func liveDiarizer(fold bool, segs []session.Segment) *SessionDiarizer {
+	return &SessionDiarizer{lock: &sync.Mutex{}, sess: &session.Session{Segments: segs}, liveFold: fold,
+		minSeconds: 2, minWords: 20, liveTo: map[string]string{}, renames: map[int]string{}}
+}
+
+func TestApplyFoldsLive(t *testing.T) {
+	tl, segs := liveFixture()
 	for _, tc := range []struct {
 		fold bool
-		want string
-	}{{true, "Person 1"}, {false, "Person 5"}} {
-		d := &SessionDiarizer{lock: &sync.Mutex{}, sess: &session.Session{Segments: newSegs()}, liveFold: tc.fold,
-			minSeconds: 2, minWords: 20, liveTo: map[string]string{}, renames: map[int]string{}}
+		want []string
+	}{
+		// Folded: the flicker shows as the voice it's most like; the new
+		// voice (started 4 s ago, 4 words for 3 s) keeps its own label.
+		{true, []string{"Person 1", "Person 1", "Person 2", "Person 7"}},
+		// Setting off: every speaker the recluster found, as before.
+		{false, []string{"Person 1", "Person 5", "Person 2", "Person 7"}},
+	} {
+		d := liveDiarizer(tc.fold, segs())
 		d.apply(tl)
-		if got := d.sess.Segments[1].Speaker; got != tc.want {
-			t.Errorf("fold %v: flicker line shows %q, want %q", tc.fold, got, tc.want)
-		}
-		if got := d.sess.Segments[2].Speaker; got != "Person 2" {
-			t.Errorf("fold %v: a large speaker's line shows %q", tc.fold, got)
+		for i, w := range tc.want {
+			if got := d.sess.Segments[i].Speaker; got != w {
+				t.Errorf("fold %v: line %d shows %q, want %q", tc.fold, i, got, w)
+			}
 		}
 	}
-	// A flicker of a few words that the voice fold leaves (its voice is
-	// unknown) still takes a neighbour's label once it's been shown 20 s:
-	// the next line's, as the previous one ended over 2 s before.
-	tl.Voices = map[int]voices.Voice{0: voiceOf(1, 0), 1: voiceOf(0, 1)}
-	d := &SessionDiarizer{lock: &sync.Mutex{}, sess: &session.Session{Segments: newSegs()}, liveFold: true,
-		minSeconds: 2, minWords: 20, liveTo: map[string]string{}, renames: map[int]string{}}
-	d.apply(tl)
+
+	// A flicker of a few words the voice fold leaves (its voice is unknown)
+	// still takes a neighbour's label once it's been shown 20 s: the next
+	// line's, as the previous one ended over 2 s before.
+	noVoice := tl
+	noVoice.Voices = map[int]voices.Voice{0: voiceOf(1, 0), 1: voiceOf(0, 1)}
+	d := liveDiarizer(true, segs())
+	d.apply(noVoice)
 	if got := d.sess.Segments[1].Speaker; got != "Person 2" {
 		t.Errorf("few-word label shows %q, want the next line's", got)
 	}
-	// The final timeline is applied as it is (Finish folds it itself).
-	tl.Final = true
-	d = &SessionDiarizer{lock: &sync.Mutex{}, sess: &session.Session{Segments: newSegs()}, liveFold: true,
-		minSeconds: 2, minWords: 20, liveTo: map[string]string{}, renames: map[int]string{}}
+	if got := d.sess.Segments[3].Speaker; got != "Person 7" {
+		t.Errorf("new few-word label shows %q, want its own", got)
+	}
+}
+
+func TestApplyNeverFoldsRenamed(t *testing.T) {
+	tl, segs := liveFixture()
+	d := liveDiarizer(true, segs())
+	d.renames[4] = "Ana Lopez"
+	d.apply(tl)
+	if got := d.sess.Segments[1].Speaker; got != "Ana Lopez" {
+		t.Errorf("a speaker the user named shows %q, want their name", got)
+	}
+}
+
+func TestFinalTimelineNotFolded(t *testing.T) {
+	// Finish applies the final timeline (relabelLocked) as it is, then
+	// absorbs small speakers its own way.
+	tl, segs := liveFixture()
+	tl.Final, tl.Through = true, 1e18
+	d := liveDiarizer(true, segs())
 	d.timeline = &tl
 	d.relabelLocked()
-	if got := d.sess.Segments[1].Speaker; got != "Person 5" {
-		t.Errorf("final timeline: %q, want Person 5 left to Finish", got)
+	for i, w := range []string{"Person 1", "Person 5", "Person 2", "Person 7"} {
+		if got := d.sess.Segments[i].Speaker; got != w {
+			t.Errorf("line %d: %q, want %q as without the setting", i, got, w)
+		}
 	}
 }

@@ -139,6 +139,7 @@ speaker_model = 'auto'             # voice model: 'auto' (English-trained for En
 diarize_during_meeting = true      # work out who spoke when while recording; false = the previous pass after the meeting
 diarize_stride = 2                 # with it on: fingerprint every Nth analysis window; sets CPU use during the call (higher = less)
 diarize_recluster = 10             # with it on: seconds between label updates
+live_fold_small_speakers = true    # with it on: show a voice heard only briefly as the speaker it sounds most like until it says more; false = every speaker found, as before
 video_hint_window = ''             # macOS: window to read speakers from: '' = Teams meeting, 'none' = off, or an app's name (frames kept for a future rule)
 video_hint_learn_interval = 1.0    # macOS: seconds between looks at the meeting window while a speaker needs naming (0.35 = the old rate)
 video_hint_check_interval = 1.0    # macOS: seconds between looks once everyone speaking has a name

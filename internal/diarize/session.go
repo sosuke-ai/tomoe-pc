@@ -148,14 +148,14 @@ func (d *SessionDiarizer) apply(tl Timeline) {
 	if tl.Final {
 		return // Finish applies the final timeline
 	}
-	if d.liveFold {
-		tl.Turns = foldSmallSpeakers(tl, d.minSeconds)
-	}
 	tl.Turns = d.shift(tl)
 	d.lock.Lock()
 	if d.sess == nil {
 		d.lock.Unlock()
 		return
+	}
+	if d.liveFold {
+		tl.Turns = foldSmallSpeakers(tl, tl.Through+d.offset, d.minSeconds, func(k int) bool { return d.renames[k] != "" })
 	}
 	d.timeline = &tl
 	changed := d.relabelLocked()
