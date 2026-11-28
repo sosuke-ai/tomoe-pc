@@ -48,6 +48,17 @@ func TestParseTeamsVTT(t *testing.T) {
 	}
 }
 
+func TestParseTeamsVTTDecodesEntities(t *testing.T) {
+	body := "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n<v Rao &amp; Sons>Q&amp;A: is 3 &lt; 4 &gt; 2? &lt;b&gt;yes&lt;/b&gt;</v>\n"
+	turns, err := ParseTeamsVTT(strings.NewReader(body))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(turns) != 1 || turns[0].Speaker != "Rao & Sons" || turns[0].Text != "Q&A: is 3 < 4 > 2? <b>yes</b>" {
+		t.Errorf("got %+v", turns)
+	}
+}
+
 func TestParseTeamsVTTRejects(t *testing.T) {
 	for name, body := range map[string]string{
 		"not vtt":    "1\n00:00:01,000 --> 00:00:02,000\nhello\n",
