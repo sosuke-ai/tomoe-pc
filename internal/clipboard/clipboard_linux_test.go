@@ -32,21 +32,24 @@ func TestTypeTextUnsupportedDisplayServer(t *testing.T) {
 	}
 }
 
+// The TypeText tests check routing only. PATH points at an empty directory,
+// so the typing tool is never found and nothing is typed into whatever
+// window has focus on the developer's display.
 func TestTypeTextX11DisplayServer(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	w := &linuxWriter{displayServer: "x11"}
 	err := w.TypeText("test")
-	// On CI without X11/xdotool this will error, but the routing should work
-	if err != nil && !strings.Contains(err.Error(), "xdotool") {
-		t.Errorf("unexpected error for x11: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "xdotool") {
+		t.Errorf("TypeText on x11 = %v, want the xdotool-not-found error", err)
 	}
 }
 
 func TestTypeTextWaylandDisplayServer(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
 	w := &linuxWriter{displayServer: "wayland"}
 	err := w.TypeText("test")
-	// On CI without wtype this will error, but the routing should work
-	if err != nil && !strings.Contains(err.Error(), "wtype") {
-		t.Errorf("unexpected error for wayland: %v", err)
+	if err == nil || !strings.Contains(err.Error(), "wtype") {
+		t.Errorf("TypeText on wayland = %v, want the wtype-not-found error", err)
 	}
 }
 
