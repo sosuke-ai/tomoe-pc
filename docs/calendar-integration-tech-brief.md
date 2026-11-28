@@ -652,14 +652,19 @@ and `calendar.Event`'s `all_day`, `status` and `platform` fields are public.
   embedder registers others with `calendar.Register`), `command` (default
   `tomoe-calendar-<name>`, found like the transcript plug-ins: `plugins/`
   beside the executable, beside it, then `PATH`), `timeout_seconds`
-  (default 120), `settings` (`${VAR}`/`$(cmd)` expanded when handed to the
-  plug-in, never at `config.Load`, so a fetched secret is never saved back)
-  and `refetch_on_miss` (default true). Entries enable themselves as ICS
+  (default 120), `settings` (`${VAR}`/`$(cmd)` expanded by `config.Load`,
+  nested tables included; `Save` writes the references back, never the
+  secrets) and `refetch_on_miss` (default true). A reference that fails to
+  expand never fails `Load`: it is recorded under its key path
+  (`calendar.plugin[work].settings.token`) and only its consumer (that
+  plug-in, ICS feed, publisher, the Jev key or the resolver) is turned off. Entries enable themselves as ICS
   ones do; that auto-enable is computed by `CalendarConfig.Sources()` on
   use, not written into the loaded config (which the app saves back).
 - **Running.** `internal/plugin` is shared with the transcript publishers:
-  one JSON request on stdin, one JSON answer on stdout (at most 4 MiB),
-  stderr logged (64 KiB), the process group killed at the timeout. Each
+  one JSON request on stdin (stating `timeout_seconds`), one JSON answer on
+  stdout (at most 4 MiB), stderr logged (64 KiB); at the timeout the
+  process group gets SIGTERM and, 5 s later, SIGKILL, so a plug-in can
+  cancel remote work (an agent run). Each
   answer is checked (required title and times, at most 500 events and 500
   participants each, nothing starting more than a day outside the day) and
   events that don't decode are dropped one by one.
@@ -679,8 +684,17 @@ and `calendar.Event`'s `all_day`, `status` and `platform` fields are public.
   more than one request per source.
 - **Matching.** A plug-in is one more `Provider` for the `DefaultEnricher`,
   reading only the cache (and bypassing the in-memory TTL cache, so a
-  refetch is seen at once). Cancelled and all-day events are never matched,
-  from any source. The match runs in the background while the meeting is
+  refetch is seen at once). Candidates are events from any source that are
+  neither cancelled, all-day nor declined (`my_response`; for ICS, from the
+  ATTENDEE in `[calendar] my_emails`), and that start within the start
+  window or were under way when the recording started; the same event from
+  two sources (same `event_id`, or same title and start) counts once. A
+  lone candidate matches whatever its score (`match_reason` "only event at
+  that time": most recordings are started by hand and carry only their
+  start time). Of several, the top one needs the threshold and a 10-point
+  lead, else Jev decides when on, else no match; the old shortest-event
+  tie-break is gone. A declined event can still match on its join URL. Start
+  alignment gives the full 30 within ±2 minutes, as §6.5 specifies. The match runs in the background while the meeting is
   diarized, in both the GUI's and the daemon's save; the save waits for it
   only before reporting "saved" and auto-publishing. Re-transcribing tries
   again when there is no match yet.

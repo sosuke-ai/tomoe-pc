@@ -85,16 +85,25 @@ it:
 
 ```toml
 [[calendar.plugin]]
-name = "work"                                  # letters, digits, - and _
+name = "work"                                  # letters, digits, - and _ (see below)
 command = "~/bin/my-calendar-script"           # a name on PATH, or a path
 timeout_seconds = 180                          # default 120; agent-backed plug-ins can be slow
 settings = { account = "me@example.com", token = "$(pass show work/calendar)" }
 refetch_on_miss = true                         # the default; see below
 ```
 
-`settings` are passed to the plug-in as written. `${VAR}` and `$(command)`
-are expanded first, so secrets can stay out of the file. The expanded values
-are never written back to `config.toml`.
+- **`name`** is 1 to 64 letters, digits, `-` and `_`, starting with a letter
+  or digit, and different for each plug-in. It names the plug-in's cache
+  folder and its log lines. An entry with any other name is left out, and
+  the log says why.
+- **`settings`** are passed to the plug-in, nested tables and arrays
+  included. `${VAR}` and `$(command)` in them are expanded first, so
+  secrets can stay out of the file. The expanded values are never written
+  back to `config.toml`.
+- **If a `$(command)` fails** (or takes over 10 seconds), Tomoe still
+  starts. That plug-in is left out until the next start, and the log and
+  `tomoe status` name the setting that failed. The same goes for an ICS
+  feed's `url`.
 
 **When Tomoe asks a plug-in:**
 
@@ -109,11 +118,12 @@ are never written back to `config.toml`.
   `refetch_on_miss = false` turns it off.
 - **When you ask:** `tomoe calendar --refresh`.
 
-A plug-in that fails, hangs past its timeout (Tomoe then stops it and
-everything it started) or answers wrongly never stops a meeting from being
-saved. The meeting is simply left without an event. What it said on
-standard error goes to Tomoe's log, and the day is asked for again on the
-next occasion listed above. Tomoe never retries in a loop.
+A plug-in that fails, hangs past its timeout or answers wrongly never stops
+a meeting from being saved. The meeting is simply left without an event.
+What it said on standard error goes to Tomoe's log, and the day is asked
+for again on the next occasion listed above. Tomoe never retries in a loop.
+At the timeout, Tomoe sends SIGTERM to the plug-in and everything it
+started, and SIGKILL 5 seconds later.
 
 `tomoe status` shows each source, with what each plug-in said about today.
 
@@ -143,31 +153,48 @@ Recordings not matched to an event
 
 ## 6. How a meeting is matched
 
-Each event that starts within `match_start_window_minutes` (default 15) of
-the recording's start is scored out of 100:
+Tomoe looks for the **candidates**: the events from all your sources that
+could be the meeting you recorded. An event is a candidate when:
+
+- it isn't cancelled or all-day, and you didn't decline it; and
+- it starts within `match_start_window_minutes` (default 15) of the
+  recording's start, or the recording started while it was on. People
+  join late, and a recording you start by hand often starts mid-meeting.
+
+The same event seen in two sources (same id, or same title and start)
+counts once.
+
+- **One candidate:** it is the meeting. This is the common case and needs
+  no settings.
+- **No candidate:** the meeting is left without an event.
+- **Several:** each is scored out of 100, and the top one wins only if it
+  scores at least `match_score_threshold` (default 40) *and* leads the next
+  by at least 10 points. Otherwise, if `[calendar.jev]` is on, Jev compares
+  the transcript's topic with the events and the rule is applied again.
+  Without Jev there is no match: Tomoe never guesses between overlapping
+  events.
 
 | Signal | Points |
 |---|---|
-| Start time: the recording started within 2 minutes of the event, falling off to 0 at the edge of the window | up to 30 |
+| Start time: within 2 minutes of the event's start, falling off to 0 at the edge of the window | up to 30 |
 | The meeting's join link appears in the meeting window's title | 20 |
 | The meeting app Tomoe detected (Teams, Meet, Zoom, ...) is the event's platform or appears in its join link | 10 |
 | Topic adjudication by Jev, if `[calendar.jev]` is on | up to 40 |
 
-The highest score at or above `match_score_threshold` (default 40) wins.
-On a tie, the shorter event wins. **Cancelled and all-day events are never
-matched**, but `tomoe calendar` still shows them.
-
-With the defaults, a meeting Tomoe detected by itself (so it knows the app)
-matches when it starts within 2 minutes of an event on that app. A recording
-you start by hand doesn't tell Tomoe the app, so it scores at most 30. To
-match those by time alone, lower the threshold:
+**Declined events** never match on time alone. They can still match when
+the meeting window's title holds their join link. Plug-ins say how you
+answered each invite (`my_response`). For ICS feeds, list your own
+addresses so Tomoe can find you among the attendees:
 
 ```toml
 [calendar]
 enabled = true
-match_score_threshold = 30
-match_start_window_minutes = 15
+my_emails = ["me@example.com", "me@work.example.com"]
 ```
+
+The app's and the daemon's logs say why a recording matched
+(`calendar: session … is "…" (work; only event at that time, score 30)`),
+and the cached match keeps the reason as `match_reason`.
 
 **Which title a meeting goes by:** the first one known from this list.
 
@@ -183,11 +210,13 @@ Renaming a meeting in the app always wins, and its event chip stays.
 
 - **No 📅 chip.** Run `tomoe calendar --date <that day>`. It shows whether
   the event was there and whether the recording matched. If the event is
-  there but unmatched, see section 6 about the threshold.
+  there but unmatched, another event probably overlapped it (section 6):
+  rename the meeting, or turn on `[calendar.jev]` to decide by topic.
 - **"tomoe-calendar-work isn't installed".** Put the executable where Tomoe
   looks (section 4), make it executable (`chmod +x`), or set `command`.
 - **A plug-in's errors.** They are in the app's or the daemon's output, on
-  lines starting with `calendar <name>:`.
+  lines starting with `calendar <name>:`. A plug-in left out because a
+  `$(command)` in its settings failed is named in `tomoe status`.
 - **Changed calendar settings did nothing.** Restart the app or the daemon.
   To make a plug-in answer again for a day it has already answered, run
   `tomoe calendar --refresh --date <day>`.
@@ -207,7 +236,11 @@ A calendar plug-in is an executable. For each request Tomoe:
    last line of standard error, says why.
 
 If the plug-in hasn't answered within `timeout_seconds` (default 120), Tomoe
-kills its whole process group.
+sends SIGTERM to its process group, waits 5 seconds, then sends SIGKILL.
+A plug-in that starts remote work which outlives its process (an agent
+run, say) should trap SIGTERM and cancel that work. Better still, it
+should finish or cancel it a few seconds before the deadline, which the
+request states, and answer with an `error`.
 
 **Request:**
 
@@ -220,14 +253,18 @@ kills its whole process group.
   "date": "2026-11-28",
   "time_zone": "America/Toronto",
   "from": "2026-11-28T00:00:00-05:00",
-  "to": "2026-11-29T00:00:00-05:00"
+  "to": "2026-11-29T00:00:00-05:00",
+  "timeout_seconds": 120
 }
 ```
 
-- `source` is the entry's `name`; `settings` are its settings, expanded.
+- `source` is the entry's `name`; `settings` are its settings, expanded,
+  nested tables and arrays included.
 - `date` is the local calendar day asked for. `from` and `to` are its bounds
   in the machine's zone (`to` exclusive). `time_zone` is the IANA zone, or
   `""` when unknown.
+- `timeout_seconds` is the deadline Tomoe enforces for this run (the
+  entry's `timeout_seconds`).
 - Ignore fields you don't know: later versions may add some.
 
 **Answer:**
@@ -243,6 +280,7 @@ kills its whole process group.
       "end_time": "2026-11-28T10:30:00-05:00",
       "all_day": false,
       "status": "confirmed",
+      "my_response": "accepted",
       "meeting_url": "https://teams.microsoft.com/l/meetup-join/...",
       "platform": "Teams",
       "organizer": { "name": "Ada Lovelace", "email": "ada@example.com" },
@@ -270,6 +308,10 @@ Field rules:
 - `status` is `confirmed`, `tentative`, `cancelled` or `""`. Cancelled
   events are kept but never matched.
 - `all_day` events are kept but never matched.
+- `my_response` is the calendar owner's own answer to the invite:
+  `accepted`, `declined`, `tentative`, `needsAction` or `""` (unknown, or
+  they organised it). A declined event never matches on time alone; it can
+  still match on stronger evidence (its join URL).
 - `response_status` per participant is `accepted`, `declined`, `tentative`,
   `needsAction` or `""`.
 - `participant_count` is authoritative when the list is cut short. When it
@@ -280,6 +322,11 @@ Field rules:
   (`github.com/sosuke-ai/tomoe-pc/calendar`).
 - An empty `events` array is a valid answer ("nothing that day") and is
   cached like any other. An answer without `events` is an error.
+- **A plug-in that couldn't read the calendar must say so.** This covers
+  no access, being signed out, or the service being down. It must answer
+  with `error` and exit non-zero, never with an empty `events` array. An
+  error is asked again on the next occasion; an empty day is cached and
+  isn't.
 
 Limits Tomoe enforces (stay well inside them):
 

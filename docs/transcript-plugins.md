@@ -94,7 +94,7 @@ in `config.toml`.
 | `command` | Only when the plug-in is somewhere else: `command = ["/path/to/tomoe-mark"]`. |
 | `auto` | `false` (the default) sends only when you ask. |
 | `timeout_seconds` | The longest one push may take (default 120). |
-| `settings` | The plug-in's own settings (below). |
+| `settings` | The plug-in's own settings (below). `${VAR}` and `$(command)` in them are expanded, nested tables included, so a secret can stay out of the file; the expanded values are never written back. If one fails, that publisher is left out (the log and `tomoe status` name the setting) and the others still work. |
 
 tomoe-mark's `settings`:
 
@@ -319,8 +319,9 @@ Tomoe treats any of these as a failure:
 - another `version`;
 - a publish answer without `receipt.id`;
 - an answer over 1 MiB;
-- no answer within `timeout_seconds`. Tomoe then kills the plug-in and
-  everything it started.
+- no answer within `timeout_seconds`. Tomoe then sends SIGTERM to the
+  plug-in and everything it started, and SIGKILL 5 seconds later, so a
+  plug-in can trap SIGTERM to clean up.
 
 ### A plug-in in any language
 

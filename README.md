@@ -155,17 +155,18 @@ record_for_tuning = false          # record meetings at full detail for `tomoe t
 
 [calendar]                         # name meetings after their calendar events (docs/calendar.md); off by default
 enabled = false
-match_start_window_minutes = 15    # how far from an event's start a recording may start
-match_score_threshold = 40         # lower to 30 to match recordings you start by hand on time alone
+match_start_window_minutes = 15    # how far from an event's start a recording may start (it also matches an event already under way)
+match_score_threshold = 40         # only when several events are candidates; a lone candidate always matches
+my_emails = []                     # your addresses, so ICS events you declined are never matched on time alone
 
 [[calendar.ical]]                  # an ICS feed; one block per feed
 name = 'Personal'
-url = '$(pass show calendar/personal-ics)'   # ${VAR} and $(command) work in any value
+url = '$(pass show calendar/personal-ics)'   # ${VAR} and $(command) work in any value; one that fails only turns off what uses it
 
 [[calendar.plugin]]                # a calendar plug-in: no OAuth or IT approval needed; one block per plug-in
-name = 'work'                      # runs tomoe-calendar-work from plugins/ beside tomoe, or PATH
+name = 'work'                      # letters, digits, - and _; runs tomoe-calendar-work from plugins/ beside tomoe, or PATH
 command = ''                       # or a name or path to run instead
-timeout_seconds = 120
+timeout_seconds = 120              # then SIGTERM, and SIGKILL 5 s later
 refetch_on_miss = true             # ask again (at most hourly) when a meeting added during the day matches nothing
 settings = {}                      # passed to the plug-in, ${VAR}/$(command) expanded
 ```

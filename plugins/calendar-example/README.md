@@ -28,6 +28,7 @@ protocol's shape:
     "start_time": "2026-11-28T10:00:00-05:00",
     "end_time": "2026-11-28T10:30:00-05:00",
     "platform": "Teams",
+    "my_response": "accepted",
     "organizer": { "name": "Ada Lovelace", "email": "ada@example.com" },
     "participants": [
       { "name": "Ada Lovelace", "email": "ada@example.com", "response_status": "accepted", "is_organizer": true },
