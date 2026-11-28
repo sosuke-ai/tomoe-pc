@@ -65,6 +65,7 @@ Mic Capturer → StreamCapturer → VAD → Transcribe(lang) → Segment
 - **PulseAudio meeting detection**: Simultaneous source-output (mic) + sink-input (speaker) from the same PID reliably indicates an active meeting. cgo bindings to libpulse (`#cgo pkg-config: libpulse`) follow the same pattern as `hotkey_linux.go`: static C globals, thread-locked event loop, `//export` callbacks. Platform identified via native app name or `xdotool` window title matching for browser-based meetings. macOS uses the same signal from CoreAudio's per-process input/output flags (`internal/audiosources.ListStreams`, polled once a second in `internal/meeting/detect_darwin.go`), attributing helper processes to their app and ignoring Tomoe's own mic; browser titles come from the window list (Screen Recording permission).
 - **Manual language selection via EngineSet**: `EngineSet` holds a `map[string]Engine` (e.g., "en"→Parakeet, "bn"→Bengali Zipformer). Does NOT implement `Engine` — callers explicitly pick a language via `Get(lang)`. Tray sub-menus provide per-language start items; hotkey press uses the default language. Sessions store language code for re-transcription with a different engine.
 - **Hotword boosting**: sherpa-onnx supports `modified_beam_search` with `HotwordsFile` for Parakeet TDT. Works independently of multilingual. Configurable via `[transcription]` section in config.toml.
+- **Calendar enrichment** (`[calendar]`, off by default; `docs/calendar.md`): `internal/calendar.Service`, shared by the GUI and the daemon, matches each saved meeting to an event from ICS feeds and calendar source plug-ins (`[[calendar.plugin]]`: an executable asked for one local day at a time over JSON stdin/stdout, run through `internal/plugin`) while the meeting is diarized. Plug-ins' days are cached under `$XDG_STATE_HOME/tomoe/calendar/days/` (asked daily at start and rollover, on save when missing, once more after a miss at most hourly; a per-source flock keeps the app and daemon from both asking). A match is an ephemeral local cache (`$XDG_STATE_HOME/tomoe/calendar/<id>.json`, 0600), never written to `session.json` or the sessions folder. The title a session goes by everywhere is `icalendar.SessionTitle` (user's > Tomoe's match > Musubi `calendar.json` > `title.json` > saved title).
 - **macOS speaker naming (in progress)**: not a port of the Linux audio-only clustering approach — macOS has a second, independent naming signal Linux doesn't (Teams' visual active-speaker ring + name label, read via `internal/teamsvideo`). Plan is to keep `internal/speaker`'s embedding+clustering unchanged and *label* a cluster ID with a real name whenever a fresh video hint lands, carrying that label forward for the cluster's later turns — a cluster that never gets a hint still falls back to "Person N" exactly like Linux does today. See `docs/macos-support.md`.
 - **Two-pass transcription**: Parakeet TDT is an *offline* recognizer even in "live" mode — a full non-streaming decode per completed VAD segment — so nothing appeared until a pause. `internal/transcribe.StreamingEngine` (English streaming Zipformer INT8, `sherpa.OnlineRecognizer`) is pass 1: fed the same VAD windows, polled continuously for a growing partial hypothesis, so text appears as it's spoken. On segment completion, that partial text is emitted immediately (`session.Segment.Status: "pending"`); the segment's audio is also queued to `live.Coordinator`'s `refineWorker`, which re-decodes it through Parakeet (pass 2, full-context, higher fidelity) and supersedes it via `SegmentUpdates()` (`Status: ""`). English-only and off by default (`two_pass = false`, like the sticky-speaker and short-segment clustering rules: experimental until proven on real recordings) — nil `StreamingEngine` (model not downloaded, or a non-English session) falls back to the original single-pass behavior exactly.
 
@@ -84,7 +85,7 @@ tomoe-pc/
 ├── internal/
 │   ├── audio/              # Audio capture, streaming, monitor sources
 │   ├── backend/            # Wails Go backend (app, events, tray, hotkey)
-│   ├── calendar/           # Calendar enrichment: ICS provider, matcher, local match cache (public seam: top-level calendar/)
+│   ├── calendar/           # Calendar enrichment: ICS feeds and source plug-ins, day cache, matcher, local match cache, title precedence (public seam: top-level calendar/)
 │   ├── clipboard/          # Clipboard write + terminal-aware auto-paste
 │   ├── config/             # TOML config
 │   ├── daemon/             # CLI daemon orchestration
@@ -99,6 +100,7 @@ tomoe-pc/
 │   ├── onnxrt/             # Loads ONNX Runtime once for packages that run ONNX models directly
 │   ├── notify/             # Desktop notifications (notify-send)
 │   ├── platform/           # Services aggregation layer
+│   ├── plugin/             # Runs plug-in executables (publishers, calendar sources): find, JSON over stdin/stdout, timeout, flock
 │   ├── session/            # Session storage, export (MD/TXT/SRT), audio (M4A)
 │   ├── sigfix/             # ONNX Runtime / WebKit signal handler fix
 │   ├── speaker/            # Speaker embedding extraction + cosine clustering
@@ -192,12 +194,13 @@ tomoe eval <media> --ref <transcript>  # Score every pass against a reviewed tra
 tomoe tune <id> --ref <transcript>     # Find the best speaker-naming settings from a session recorded for tuning
 tomoe voices learn [id...]             # Learn voice profiles from saved meetings (own tiles, names you gave); needs voice_recognition on
 tomoe voices list                      # List voice profiles and pairs that may be one person
+tomoe calendar [--date D] [--refresh]  # A day's calendar events (ICS + plug-ins) and the recordings matched to them
 ```
 
 ## Coding Conventions
 
 - Use `internal/` for all non-main packages — nothing is exported outside the module. **Exception:** three top-level packages are intentionally public; each is a seam external projects use to plug in their own implementation:
-  - `calendar/` — calendar enrichment: an embedder's own `calendar.Enricher` or `calendar.ParticipantResolver`. Concrete providers (ICS, the matcher) live under `internal/calendar/`.
+  - `calendar/` — calendar enrichment: an embedder's own `calendar.Enricher` or `calendar.ParticipantResolver`, or a calendar source registered by kind (`calendar.Register`), plus the wire types of the calendar source plug-in protocol (`docs/calendar.md`). Concrete providers (ICS, the "command" plug-in source, the day cache, the matcher) live under `internal/calendar/`.
   - `voiceid/` — voice recognition across meetings: an embedder's own `voiceid.Engine` (registered by name, picked with `[meeting] voice_recognition`). The built-in engine lives in `internal/voices`; the pipeline (`internal/diarize`) talks only to the interface.
   - `publish/` — transcript publishing: an embedder's own `publish.Publisher` (registered by kind, `publish.Register`), plus the wire types of the transcript plug-in protocol (`docs/transcript-plugins.md`). The plug-in runner lives in `internal/publish`.
 - Platform-specific code uses `_linux.go`/`_darwin.go` filename-suffix build constraints (applies to `.go`, `.c`, and `.m` files alike — no explicit `//go:build` comment needed, though the macOS packages add one anyway for clarity). `go build ./...` is not safe to run unscoped on a single platform — it hard-fails the moment it reaches a same-OS-only package (e.g. `cmd/hotkey-test`, an X11-only diagnostic CLI, on macOS). Build/test specific package paths instead, same as the Makefile already does for `./cmd/tomoe`.

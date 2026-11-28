@@ -217,6 +217,14 @@ type Participant struct {
 }
 ```
 
+> **As built:** the event is *not* a field on `Session`. A standing rule
+> keeps a calendar association out of `session.json` and the sessions
+> folder: it is an ephemeral per-session cache under
+> `$XDG_STATE_HOME/tomoe/calendar/<session-id>.json` (0600), attached to
+> what the app is handed at read time (`calendar_event` on the Wails
+> session payload). The proposal below is kept for the record. See §6.11
+> for how the match runs.
+
 `Session` (`internal/session/session.go`) gains one optional pointer field
 referencing the public type:
 
@@ -629,6 +637,59 @@ v1 is ICS-only, so there is no OAuth token to store.
   `~/.config/tomoe/config.toml` directly. Deferred to when OAuth
   providers land (they need connect/disconnect buttons; ICS URL list
   editor can piggyback then).
+
+### 6.11 Calendar source plug-ins (as built)
+
+Corporate calendars often can't be reached with OAuth (IT won't approve
+the app) or ICS (publishing is off). A **calendar source plug-in** lets the
+user bring their own integration: any executable Tomoe asks for one local
+day's events at a time. The protocol and the user guide are in
+`docs/calendar.md`; the wire types (`calendar.Request`, `calendar.Response`)
+and `calendar.Event`'s `all_day`, `status` and `platform` fields are public.
+
+- **Config.** `[[calendar.plugin]]` entries: `name` (letters, digits,
+  `-`, `_`: it names the cache folder), `kind` (default `"command"`; an
+  embedder registers others with `calendar.Register`), `command` (default
+  `tomoe-calendar-<name>`, found like the transcript plug-ins: `plugins/`
+  beside the executable, beside it, then `PATH`), `timeout_seconds`
+  (default 120), `settings` (`${VAR}`/`$(cmd)` expanded when handed to the
+  plug-in, never at `config.Load`, so a fetched secret is never saved back)
+  and `refetch_on_miss` (default true). Entries enable themselves as ICS
+  ones do; that auto-enable is computed by `CalendarConfig.Sources()` on
+  use, not written into the loaded config (which the app saves back).
+- **Running.** `internal/plugin` is shared with the transcript publishers:
+  one JSON request on stdin, one JSON answer on stdout (at most 4 MiB),
+  stderr logged (64 KiB), the process group killed at the timeout. Each
+  answer is checked (required title and times, at most 500 events and 500
+  participants each, nothing starting more than a day outside the day) and
+  events that don't decode are dropped one by one.
+- **Day cache.** `internal/calendar.DayCache`:
+  `$XDG_STATE_HOME/tomoe/calendar/days/<source>/<date>.json` with
+  `fetched_at`, files 0600 and folders 0700. A per-source flock (held while
+  asking) makes the app and the daemon share one answer.
+- **When a plug-in is asked** (`internal/calendar.Service`): at start and
+  at each local-day rollover, checked each minute so a wake from sleep
+  counts, for today unless it is cached; at save for the meeting's day when
+  it is missing or was cached before that day began; once more after a miss
+  when the day was fetched before the meeting started, at most once an hour
+  per source (the time is kept in `<source>/refetch.json` under the lock,
+  so it is shared between processes); and on `tomoe calendar --refresh`.
+  Failures are logged with the plug-in's stderr, cache nothing and wait for
+  the next of these occasions: no retry loop, and a save never waits on
+  more than one request per source.
+- **Matching.** A plug-in is one more `Provider` for the `DefaultEnricher`,
+  reading only the cache (and bypassing the in-memory TTL cache, so a
+  refetch is seen at once). Cancelled and all-day events are never matched,
+  from any source. The match runs in the background while the meeting is
+  diarized, in both the GUI's and the daemon's save; the save waits for it
+  only before reporting "saved" and auto-publishing. Re-transcribing tries
+  again when there is no match yet.
+- **CLI.** `tomoe calendar [--date YYYY-MM-DD] [--refresh]` shows a day's
+  events from every source and the recordings matched to each, matching
+  that day's recordings as it goes; `tomoe status` lists the sources.
+- **Sample.** `plugins/calendar-example` (standard-library Python) serves
+  events from a JSON file; it isn't shipped or built in CI, but a unit test
+  runs it through the real command source.
 
 ## 7. Testing plan
 

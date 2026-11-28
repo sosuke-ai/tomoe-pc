@@ -84,6 +84,7 @@ tomoe session replay <id>             # Compare the default pipeline with your c
 tomoe session teams-align <id> <file.vtt> --apply  # Name a meeting's speakers from its Teams transcript; teaches voice recognition if it's on
 tomoe tune <id> --ref <transcript>    # Find the best speaker-naming settings from a session recorded for tuning
 tomoe voices learn | list             # Voice recognition (when on): learn voices from saved meetings, list who's known
+tomoe calendar [--date D] [--refresh] # A day's calendar events and the recordings matched to them (docs/calendar.md)
 tomoe devices                         # List audio input devices
 tomoe config                          # Print current config
 ```
@@ -151,6 +152,22 @@ video_hint_window = ''             # macOS: window to read speakers from: '' = T
 video_hint_learn_interval = 1.0    # macOS: seconds between looks at the meeting window while a speaker needs naming (0.35 = the old rate)
 video_hint_check_interval = 1.0    # macOS: seconds between looks once everyone speaking has a name
 record_for_tuning = false          # record meetings at full detail for `tomoe tune` (more CPU, ~250 MB/hour)
+
+[calendar]                         # name meetings after their calendar events (docs/calendar.md); off by default
+enabled = false
+match_start_window_minutes = 15    # how far from an event's start a recording may start
+match_score_threshold = 40         # lower to 30 to match recordings you start by hand on time alone
+
+[[calendar.ical]]                  # an ICS feed; one block per feed
+name = 'Personal'
+url = '$(pass show calendar/personal-ics)'   # ${VAR} and $(command) work in any value
+
+[[calendar.plugin]]                # a calendar plug-in: no OAuth or IT approval needed; one block per plug-in
+name = 'work'                      # runs tomoe-calendar-work from plugins/ beside tomoe, or PATH
+command = ''                       # or a name or path to run instead
+timeout_seconds = 120
+refetch_on_miss = true             # ask again (at most hourly) when a meeting added during the day matches nothing
+settings = {}                      # passed to the plug-in, ${VAR}/$(command) expanded
 ```
 
 On macOS the app logs to `~/Library/Logs/Tomoe/tomoe-gui.log` (crash traces
@@ -251,6 +268,7 @@ Monitor Capturer → StreamCapturer → VAD → Transcribe(lang) → Embed → C
 | `~/.local/share/tomoe/sessions/` | Saved sessions (JSON + M4A) |
 | `~/.local/share/tomoe/voices/` | Voice profiles (only with `voice_recognition = 'local'`; fingerprints, no audio) |
 | `~/.local/share/tomoe/lib/` | GPU libraries (if installed) |
+| `~/.local/state/tomoe/calendar/` | Calendar matches and plug-ins' days (only with `[calendar]` on; private to you, safe to delete) |
 
 ## Plug-ins: send transcripts to other services
 
@@ -263,6 +281,18 @@ WebVTT with or without one.
 
 - [Installing and using plug-ins, and tomoe-mark](docs/transcript-plugins.md)
 - [Writing a plug-in in any language](docs/transcript-plugins.md#for-developers)
+
+## Calendar: name meetings after their events
+
+Opt-in. Tomoe matches each recorded meeting to its calendar event, from an
+ICS feed or from a calendar plug-in, and names it after the event, with
+the people invited. A calendar plug-in is a small program of your own that
+Tomoe asks for each day's events. It works for work calendars where IT
+won't approve an OAuth app: use whatever access you already have. Events
+are cached on your computer only.
+
+- [Setting up an ICS feed or a plug-in, and `tomoe calendar`](docs/calendar.md)
+- [Writing a calendar plug-in in any language](docs/calendar.md#for-developers)
 
 ## Session Backup
 

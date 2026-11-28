@@ -14,8 +14,8 @@ more (see [For developers](#for-developers)).
   itself only if you turn on `auto = true`.
 - **What is sent:**
   - the meeting's title, start time, length, meeting app and language;
-  - the calendar invitees' names, if a companion app matched the meeting to a
-    calendar event;
+  - the calendar invitees' names, if Tomoe ([calendar](calendar.md)) or a
+    companion app matched the meeting to a calendar event;
   - every transcribed line, with its speaker and times, as data and as WebVTT.
 - **What is not sent:** the audio, the voice profiles, or any other meeting.
 - **What tomoe-mark sends to Mark:** the title, start time, language and the
@@ -284,8 +284,11 @@ desktop may not have your shell's variables.
   know: later versions add fields without changing `version`.
 
 **`transcript`**
-- `title` is the name Tomoe shows: your own title, else the calendar event's,
-  else the window's or a default.
+- `title` is the name Tomoe shows: your own title, else the calendar event's
+  (Tomoe's own match first, then a companion app's), else the window's or a
+  default. See [calendar](calendar.md#6-how-a-meeting-is-matched).
+- `calendar_title` and `attendees` come from the event Tomoe matched the
+  meeting to, when it did; otherwise from a companion app's match.
 - `segments`:
   - come in time order, with lines with no text left out;
   - `start_ms` and `end_ms` count from `started_at`;
