@@ -14,6 +14,11 @@
 // profiles"): a voice compared to profiles learnt from the other meetings
 // was named in 112 of 119 cases at the default bar, all right, and voices
 // with no profile were wrongly named in 1 of 57.
+//
+// This is the built-in voice recognition engine, "local" (see Engine and
+// the public seam, package voiceid): it's used only when the user picks
+// it ([meeting] voice_recognition = "local", or the older
+// voice_profiles = true).
 package voices
 
 import (
@@ -22,94 +27,31 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"math"
 	"os"
 	"path/filepath"
 	"sort"
 	"sync"
 	"time"
+
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
-// Voice is a set of fingerprints: their sum (each one L2-normalized) and
-// how many. Its direction is the voice.
-type Voice struct {
-	Sum []float32 `json:"sum"`
-	N   int       `json:"n"`
-}
+// Voice is a set of fingerprints (see voiceid.Voice).
+type Voice = voiceid.Voice
 
-// Add adds a fingerprint.
-func (v *Voice) Add(emb []float32) {
-	if v.Sum == nil {
-		v.Sum = make([]float32, len(emb))
-	}
-	if len(emb) != len(v.Sum) {
-		return
-	}
-	for i, x := range emb {
-		v.Sum[i] += x
-	}
-	v.N++
-}
-
-// Merge adds another voice's fingerprints.
-func (v *Voice) Merge(o Voice) {
-	if o.N == 0 {
-		return
-	}
-	if v.Sum == nil {
-		v.Sum = make([]float32, len(o.Sum))
-	}
-	if len(o.Sum) != len(v.Sum) {
-		return
-	}
-	for i, x := range o.Sum {
-		v.Sum[i] += x
-	}
-	v.N += o.N
-}
-
-// Centroid is the voice's direction, L2-normalized (nil if empty).
-func (v Voice) Centroid() []float32 {
-	var s float64
-	for _, x := range v.Sum {
-		s += float64(x) * float64(x)
-	}
-	if v.N == 0 || s == 0 {
-		return nil
-	}
-	s = math.Sqrt(s)
-	out := make([]float32, len(v.Sum))
-	for i, x := range v.Sum {
-		out[i] = float32(float64(x) / s)
-	}
-	return out
-}
-
-// Similarity is the cosine similarity of two centroids (-2 if either is
-// missing or they differ in size: another speaker model's).
-func Similarity(a, b []float32) float64 {
-	if len(a) == 0 || len(a) != len(b) {
-		return -2
-	}
-	var s float64
-	for i := range a {
-		s += float64(a[i]) * float64(b[i])
-	}
-	return s
-}
+// Similarity is the cosine similarity of two centroids (see
+// voiceid.Similarity).
+func Similarity(a, b []float32) float64 { return voiceid.Similarity(a, b) }
 
 // Clip is a stretch of a meeting's recording to play, in session time
 // (seconds).
-type Clip struct {
-	Start float64 `json:"start"`
-	End   float64 `json:"end"`
-}
+type Clip = voiceid.Clip
 
 // Source is where a meeting's fingerprints for a profile came from.
 const (
-	FromTile  = "tile"  // the person's own tile was lit
-	FromNamed = "named" // the user named the speaker
-	FromTeams = "teams" // the meeting's Teams transcript named the speaker
+	FromTile  = voiceid.FromTile  // the person's own tile was lit
+	FromNamed = voiceid.FromNamed // the user named the speaker
+	FromTeams = voiceid.FromTeams // the meeting's Teams transcript named the speaker
 )
 
 // Heard is what one meeting taught a profile.
@@ -316,12 +258,7 @@ func (s *Store) Profiles() []Profile {
 }
 
 // Learned is one name's voice in a meeting, to learn.
-type Learned struct {
-	Name   string
-	Source string
-	Voice  Voice
-	Clip   Clip
-}
+type Learned = voiceid.Learned
 
 // Learn records what a meeting taught: each name's voice replaces what
 // that meeting taught the name's profile before (a new profile if no name
@@ -398,12 +335,8 @@ func (s *Store) forgottenLocked(name string) bool {
 	return false
 }
 
-// Matched is a voice named from a profile.
-type Matched struct {
-	Name       string  `json:"name"`
-	Profile    string  `json:"profile"` // ID
-	Similarity float64 `json:"similarity"`
-}
+// Matched is a voice named from a profile (Profile is its ID).
+type Matched = voiceid.Match
 
 // Match names voices (by key) from the profiles: each voice gets the
 // profile it's most like, if that's at least Threshold and beats the
@@ -412,21 +345,38 @@ type Matched struct {
 // doesn't name a voice more like one the user rejected for it than like
 // the profile.
 func (s *Store) Match(voices map[int]Voice, taken func(name string) bool) map[int]Matched {
+	return voiceid.Assign(s.Suggest(voices), taken)
+}
+
+// Likest is, for each voice (by key), the profile in use it's most like
+// and how alike, whether or not that's enough for Match to name it.
+// Voices with too few fingerprints, and profiles the user rejected the
+// voice for, are left out as in Match.
+func (s *Store) Likest(voices map[int]Voice) map[int]Matched {
+	out := map[int]Matched{}
+	for k, sg := range s.Suggest(voices) {
+		out[k] = sg.Match
+	}
+	return out
+}
+
+// Suggest is, for each voice (by key), the profile in use it's most like
+// and how alike, Sure when that's enough to name it (at least Threshold,
+// ahead of the next profile by Margin). Voices with too few fingerprints
+// are left out, and a profile isn't considered for a voice more like one
+// the user rejected for it than like the profile.
+func (s *Store) Suggest(voices map[int]Voice) map[int]voiceid.Suggestion {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.syncLocked()
-	type cand struct {
-		key int
-		p   *Profile
-		sim float64
-	}
-	var cands []cand
+	out := map[int]voiceid.Suggestion{}
 	for key, v := range voices {
 		if v.N < s.params.MinFingerprints {
 			continue
 		}
 		c := v.Centroid()
-		best, second := cand{key: key, sim: -2}, -2.0
+		var best *Profile
+		bestSim, second := -2.0, -2.0
 		for _, p := range s.profiles {
 			if !s.inUseLocked(p) {
 				continue
@@ -435,56 +385,17 @@ func (s *Store) Match(voices map[int]Voice, taken func(name string) bool) map[in
 			if rejectedLike(c, p, sim) {
 				continue
 			}
-			if sim > best.sim {
-				second, best = best.sim, cand{key, p, sim}
+			if sim > bestSim {
+				second, best, bestSim = bestSim, p, sim
 			} else if sim > second {
 				second = sim
 			}
 		}
-		if best.p != nil && best.sim >= s.params.Threshold && best.sim-second >= s.params.Margin {
-			cands = append(cands, best)
-		}
-	}
-	sort.Slice(cands, func(i, j int) bool { return cands[i].sim > cands[j].sim })
-	out := map[int]Matched{}
-	used := map[string]bool{}
-	for _, c := range cands {
-		if used[c.p.ID] || (taken != nil && taken(c.p.Name)) {
-			continue
-		}
-		used[c.p.ID] = true
-		out[c.key] = Matched{c.p.Name, c.p.ID, c.sim}
-	}
-	return out
-}
-
-// Likest is, for each voice (by key), the profile in use it's most like
-// and how alike, whether or not that's enough for Match to name it.
-// Voices with too few fingerprints, and profiles the user rejected the
-// voice for, are left out as in Match.
-func (s *Store) Likest(voices map[int]Voice) map[int]Matched {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	s.syncLocked()
-	out := map[int]Matched{}
-	for key, v := range voices {
-		if v.N < s.params.MinFingerprints {
-			continue
-		}
-		c := v.Centroid()
-		var best *Profile
-		bestSim := -2.0
-		for _, p := range s.profiles {
-			if !s.inUseLocked(p) {
-				continue
-			}
-			sim := Similarity(c, p.centroid)
-			if !rejectedLike(c, p, sim) && sim > bestSim {
-				best, bestSim = p, sim
-			}
-		}
 		if best != nil {
-			out[key] = Matched{best.Name, best.ID, bestSim}
+			out[key] = voiceid.Suggestion{
+				Match: Matched{Name: best.Name, Profile: best.ID, Similarity: bestSim},
+				Sure:  bestSim >= s.params.Threshold && bestSim-second >= s.params.Margin,
+			}
 		}
 	}
 	return out
