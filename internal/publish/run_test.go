@@ -389,3 +389,34 @@ func TestTargetsFindThePlugin(t *testing.T) {
 		t.Errorf("Targets without a command: %+v, %v", targets, err)
 	}
 }
+
+// TestTargetsSkipUnexpandedEntries: a [[publish]] entry whose settings hold
+// a $(command) that failed is left out, saying which key; the others work.
+func TestTargetsSkipUnexpandedEntries(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[[publish]]
+name = "mark"
+command = ["/bin/true"]
+settings = { pat = "$(exit 3)" }
+
+[[publish]]
+name = "wiki"
+command = ["/bin/true"]
+settings = { space = "MEET" }
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	var log strings.Builder
+	targets, err := Targets(cfg.Publish, &log)
+	if err != nil || len(targets) != 1 || targets[0].Name != "wiki" {
+		t.Fatalf("Targets = %+v, %v", targets, err)
+	}
+	if want := `[[publish]] "mark" left out: couldn't expand publish[mark].settings.pat: $(exit 3) exited 3`; !strings.Contains(log.String(), want) {
+		t.Errorf("log = %q, want %q", log.String(), want)
+	}
+}

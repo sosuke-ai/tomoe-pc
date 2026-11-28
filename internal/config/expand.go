@@ -9,21 +9,24 @@ package config
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"reflect"
 	"regexp"
+	"sort"
 	"strings"
 	"time"
 )
 
 // expandCommandTimeout bounds one `$(...)` substitution. A keyring lookup can
 // block on a locked keychain, and a hang with no explanation is worse than a
-// clear failure.
+// clear failure; every Load runs the commands, so it is kept short.
 //
 // A var, not a const, so tests can shorten it. Do not mutate at runtime.
-var expandCommandTimeout = 30 * time.Second
+var expandCommandTimeout = 10 * time.Second
 
 // Expansion syntax recognized in configuration values.
 //
@@ -71,7 +74,7 @@ func expandValue(raw, where string) (string, error) {
 		command := cmdPattern.FindStringSubmatch(match)[1]
 		value, err := runExpansion(command)
 		if err != nil {
-			failure = fmt.Errorf("%s: %w", where, err)
+			failure = fmt.Errorf("%s: $(%s) %w", where, shorten(command), err)
 			return ""
 		}
 		return value
@@ -111,29 +114,148 @@ func runExpansion(command string) (string, error) {
 	out, err := cmd.Output()
 	if err != nil {
 		if ctx.Err() == context.DeadlineExceeded {
-			return "", fmt.Errorf("command timed out after %s", expandCommandTimeout)
+			return "", fmt.Errorf("timed out after %s", expandCommandTimeout)
 		}
-		return "", fmt.Errorf("command failed: %w", err)
+		var exit *exec.ExitError
+		if errors.As(err, &exit) && exit.ExitCode() >= 0 {
+			return "", fmt.Errorf("exited %d", exit.ExitCode())
+		}
+		return "", fmt.Errorf("failed: %w", err)
 	}
 	return strings.TrimSpace(string(out)), nil
 }
 
-// expandConfig walks a configuration and expands every string it holds.
+// shorten is a command as an error quotes it: what the user wrote (never
+// what it printed), cut to 60 runes.
+func shorten(command string) string {
+	command = strings.Join(strings.Fields(command), " ")
+	if r := []rune(command); len(r) > 60 {
+		return string(r[:59]) + "…"
+	}
+	return command
+}
+
+// expandConfig walks a configuration and expands every string it holds,
+// settings = { ... } tables included.
 //
 // Applied after loading rather than to the file's text, so a value is expanded
 // exactly once and wherever it came from — file, environment or flag.
-func expandConfig(cfg *Config) error {
+//
+// A reference that can't be expanded (a helper that fails or times out)
+// never fails the whole config: the value is left empty in memory, the
+// failure is recorded under its key path (see Config.Unresolved), and Save
+// writes the original reference back. Only whatever uses that key refuses
+// to (see the Unresolved methods of the entries).
+func expandConfig(cfg *Config) {
 	cfg.resolved = make(map[string]resolvedValue)
-	return walkStrings(reflect.ValueOf(cfg), "config", func(path, value string) (string, error) {
+	cfg.unresolved = Unresolved{}
+	_ = walkStrings(reflect.ValueOf(cfg), "", func(path, value string) (string, error) {
 		out, err := expandValue(value, path)
 		if err != nil {
-			return "", err
+			cfg.unresolved[path] = err.Error()
+			out = ""
 		}
 		if out != value {
 			cfg.resolved[path] = resolvedValue{expression: value, resolved: out}
 		}
 		return out, nil
 	})
+	cfg.shareUnresolved()
+}
+
+// Unresolved are the config values whose ${VAR} or $(command) couldn't be
+// expanded, by key path ("calendar.plugin[work].settings.token"), each with
+// why ("calendar.plugin[work].settings.token: $(pass show work) exited 1").
+// Those values are empty in memory and written back as they were.
+type Unresolved map[string]string
+
+// Under is the first failure at path or below it, or nil.
+func (u Unresolved) Under(path string) error {
+	var keys []string
+	for k := range u {
+		if k == path || strings.HasPrefix(k, path+".") || strings.HasPrefix(k, path+"[") {
+			keys = append(keys, k)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	sort.Strings(keys)
+	return errors.New(u[keys[0]])
+}
+
+// Lines are the failures, one per line, in key order.
+func (u Unresolved) Lines() []string {
+	keys := make([]string, 0, len(u))
+	for k := range u {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	out := make([]string, len(keys))
+	for i, k := range keys {
+		out[i] = u[k]
+	}
+	return out
+}
+
+// Unresolved are the values Load couldn't expand (see Unresolved).
+func (c *Config) Unresolved() Unresolved { return c.unresolved }
+
+// LogUnresolved says on w which values couldn't be expanded and are left
+// empty, one line each; nothing when all could.
+func (c *Config) LogUnresolved(w io.Writer) {
+	for _, line := range c.unresolved.Lines() {
+		_, _ = fmt.Fprintf(w, "config: couldn't expand %s (left empty; whatever uses it is off)\n", line)
+	}
+}
+
+// shareUnresolved hands each entry whose consumer checks for them the
+// failures under its own key path.
+func (c *Config) shareUnresolved() {
+	u := c.unresolved
+	for i := range c.Publish {
+		c.Publish[i].unresolved = u.Under(entryPath("publish", publishNames(c.Publish), i))
+	}
+	icals := make([]string, len(c.Calendar.ICal))
+	for i, e := range c.Calendar.ICal {
+		icals[i] = e.Name
+	}
+	for i := range c.Calendar.ICal {
+		c.Calendar.ICal[i].unresolved = u.Under(entryPath("calendar.ical", icals, i))
+	}
+	plugins := make([]string, len(c.Calendar.Plugins))
+	for i, e := range c.Calendar.Plugins {
+		plugins[i] = e.Name
+	}
+	for i := range c.Calendar.Plugins {
+		c.Calendar.Plugins[i].unresolved = u.Under(entryPath("calendar.plugin", plugins, i))
+	}
+	c.Calendar.Jev.unresolved = u.Under("calendar.jev.api_key")
+	c.Calendar.ParticipantResolver.unresolved = u.Under("calendar.participant_resolver")
+}
+
+func publishNames(entries []PublishConfig) []string {
+	out := make([]string, len(entries))
+	for i, e := range entries {
+		out[i] = e.Name
+	}
+	return out
+}
+
+// entryPath is the key path of entry i of a list of named entries: by its
+// name ("calendar.plugin[work]") when that names it alone, else by its
+// index ("calendar.plugin[2]").
+func entryPath(list string, names []string, i int) string {
+	name := names[i]
+	if name == "" || strings.ContainsAny(name, ".[]") {
+		return fmt.Sprintf("%s[%d]", list, i)
+	}
+	for j, other := range names {
+		if j != i && other == name {
+			return fmt.Sprintf("%s[%d]", list, i)
+		}
+	}
+	return list + "[" + name + "]"
 }
 
 // resolvedValue pairs a reference with what it resolved to.
@@ -154,7 +276,7 @@ func (c *Config) unexpandForWrite() func() {
 		return func() {}
 	}
 	changed := make(map[string]string, len(c.resolved))
-	_ = walkStrings(reflect.ValueOf(c), "config", func(path, value string) (string, error) {
+	_ = walkStrings(reflect.ValueOf(c), "", func(path, value string) (string, error) {
 		rv, ok := c.resolved[path]
 		if !ok || value != rv.resolved {
 			return value, nil
@@ -163,7 +285,7 @@ func (c *Config) unexpandForWrite() func() {
 		return rv.expression, nil
 	})
 	return func() {
-		_ = walkStrings(reflect.ValueOf(c), "config", func(path, value string) (string, error) {
+		_ = walkStrings(reflect.ValueOf(c), "", func(path, value string) (string, error) {
 			if restored, ok := changed[path]; ok {
 				return restored, nil
 			}
@@ -176,7 +298,10 @@ func (c *Config) unexpandForWrite() func() {
 // value unchanged leaves it alone.
 type stringVisitor func(path, value string) (string, error)
 
-// walkStrings rewrites, in place, every string reachable from a value.
+// walkStrings rewrites, in place, every string reachable from a value,
+// strings inside maps (settings = { ... } tables, nested ones and their
+// arrays included) too. path names each the way a reader of config.toml
+// would: "calendar.plugin[work].settings.token".
 func walkStrings(v reflect.Value, path string, visit stringVisitor) error {
 	switch v.Kind() {
 	case reflect.Pointer, reflect.Interface:
@@ -191,15 +316,15 @@ func walkStrings(v reflect.Value, path string, visit stringVisitor) error {
 			if !t.Field(i).IsExported() {
 				continue
 			}
-			name := fieldName(t.Field(i))
-			if err := walkStrings(v.Field(i), path+"."+name, visit); err != nil {
+			if err := walkStrings(v.Field(i), join(path, fieldName(t.Field(i))), visit); err != nil {
 				return err
 			}
 		}
 
 	case reflect.Slice, reflect.Array:
+		names := elementNames(v)
 		for i := range v.Len() {
-			if err := walkStrings(v.Index(i), fmt.Sprintf("%s[%d]", path, i), visit); err != nil {
+			if err := walkStrings(v.Index(i), entryPath(path, names, i), visit); err != nil {
 				return err
 			}
 		}
@@ -207,22 +332,35 @@ func walkStrings(v reflect.Value, path string, visit stringVisitor) error {
 	case reflect.Map:
 		for _, key := range v.MapKeys() {
 			entry := v.MapIndex(key)
-			if entry.Kind() != reflect.String {
+			kpath := join(path, fmt.Sprint(key.Interface()))
+			switch entry.Kind() {
+			case reflect.String:
+				next, err := visit(kpath, entry.String())
+				if err != nil {
+					return err
+				}
+				v.SetMapIndex(key, reflect.ValueOf(next).Convert(entry.Type()))
+			case reflect.Interface:
+				// settings = { ... } decode to map[string]any: strings,
+				// numbers, and nested tables and arrays.
+				if entry.IsNil() {
+					continue
+				}
+				next, err := walkAny(entry.Interface(), kpath, visit)
+				if err != nil {
+					return err
+				}
+				v.SetMapIndex(key, reflect.ValueOf(next))
+			default:
 				// A map of structs cannot be addressed in place, so it is
 				// copied, expanded and written back.
 				copied := reflect.New(entry.Type()).Elem()
 				copied.Set(entry)
-				if err := walkStrings(copied, fmt.Sprintf("%s[%v]", path, key), visit); err != nil {
+				if err := walkStrings(copied, kpath, visit); err != nil {
 					return err
 				}
 				v.SetMapIndex(key, copied)
-				continue
 			}
-			next, err := visit(fmt.Sprintf("%s[%v]", path, key), entry.String())
-			if err != nil {
-				return err
-			}
-			v.SetMapIndex(key, reflect.ValueOf(next))
 		}
 
 	case reflect.String:
@@ -238,6 +376,65 @@ func walkStrings(v reflect.Value, path string, visit stringVisitor) error {
 	return nil
 }
 
+// walkAny is walkStrings for a value held in an interface (a settings
+// table's): it returns the value with its strings rewritten. Nested maps
+// and arrays are rewritten in place.
+func walkAny(x any, path string, visit stringVisitor) (any, error) {
+	switch x := x.(type) {
+	case string:
+		return visit(path, x)
+	case map[string]any:
+		for k, item := range x {
+			next, err := walkAny(item, join(path, k), visit)
+			if err != nil {
+				return nil, err
+			}
+			x[k] = next
+		}
+		return x, nil
+	case []any:
+		for i, item := range x {
+			next, err := walkAny(item, fmt.Sprintf("%s[%d]", path, i), visit)
+			if err != nil {
+				return nil, err
+			}
+			x[i] = next
+		}
+		return x, nil
+	default:
+		return x, nil
+	}
+}
+
+// elementNames are the Name fields of a list of entries ([[calendar.plugin]],
+// [[publish]], ...), "" for an element without one.
+func elementNames(v reflect.Value) []string {
+	names := make([]string, v.Len())
+	for i := range v.Len() {
+		e := v.Index(i)
+		for e.Kind() == reflect.Pointer || e.Kind() == reflect.Interface {
+			if e.IsNil() {
+				break
+			}
+			e = e.Elem()
+		}
+		if e.Kind() == reflect.Struct {
+			if f := e.FieldByName("Name"); f.IsValid() && f.Kind() == reflect.String {
+				names[i] = f.String()
+			}
+		}
+	}
+	return names
+}
+
+// join is a key path one level down.
+func join(path, name string) string {
+	if path == "" {
+		return name
+	}
+	return path + "." + name
+}
+
 // fieldName prefers the name the config file uses, so an error points at
 // something the reader can find in their own file.
 func fieldName(f reflect.StructField) string {
@@ -247,50 +444,4 @@ func fieldName(f reflect.StructField) string {
 		}
 	}
 	return f.Name
-}
-
-// ExpandSettings is a copy of a plug-in's settings = { ... } with ${VAR}
-// and $(command) expanded in every string it holds, nested tables and
-// arrays included. Load leaves settings as written (so saving the config
-// never writes a fetched secret back); whoever hands them to a plug-in
-// expands them at that point. where names the settings in an error, which
-// never includes what a reference expanded to.
-func ExpandSettings(settings map[string]any, where string) (map[string]any, error) {
-	if settings == nil {
-		return nil, nil
-	}
-	out, err := expandAny(settings, where)
-	if err != nil {
-		return nil, err
-	}
-	return out.(map[string]any), nil
-}
-
-func expandAny(v any, where string) (any, error) {
-	switch v := v.(type) {
-	case string:
-		return expandValue(v, where)
-	case map[string]any:
-		out := make(map[string]any, len(v))
-		for k, item := range v {
-			x, err := expandAny(item, where+"."+k)
-			if err != nil {
-				return nil, err
-			}
-			out[k] = x
-		}
-		return out, nil
-	case []any:
-		out := make([]any, len(v))
-		for i, item := range v {
-			x, err := expandAny(item, fmt.Sprintf("%s[%d]", where, i))
-			if err != nil {
-				return nil, err
-			}
-			out[i] = x
-		}
-		return out, nil
-	default:
-		return v, nil
-	}
 }

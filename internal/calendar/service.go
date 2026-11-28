@@ -97,6 +97,8 @@ func (s *Service) Configure(cfg config.CalendarConfig) {
 	if s.resolver == nil {
 		r, err := sock.New(cfg.ParticipantResolver)
 		switch {
+		case cfg.ParticipantResolver.Enabled && cfg.ParticipantResolver.Unresolved() != nil:
+			s.logf("calendar: participant resolver off: couldn't expand %v", cfg.ParticipantResolver.Unresolved())
 		case err != nil:
 			s.logf("calendar: participant resolver off: %v", err)
 		case r != nil:
@@ -112,6 +114,10 @@ func buildSources(cfg config.CalendarConfig, days *DayCache, clk clock, log io.W
 		switch name {
 		case "ical":
 			for _, entry := range cfg.ICal {
+				if err := entry.Unresolved(); err != nil {
+					_, _ = fmt.Fprintf(log, "calendar: [[calendar.ical]] %q left out: couldn't expand %v\n", entry.Name, err)
+					continue
+				}
 				p, err := ical.New(entry.Name, entry.URL, nil)
 				if err != nil {
 					_, _ = fmt.Fprintf(log, "calendar: [[calendar.ical]] %q left out: %v\n", entry.Name, err)
@@ -136,7 +142,9 @@ func buildEnricher(cfg config.CalendarConfig, providers []Provider, log io.Write
 	if err != nil {
 		return nil, err
 	}
-	if cfg.Jev.Enabled {
+	if cfg.Jev.Enabled && cfg.Jev.Unresolved() != nil {
+		_, _ = fmt.Fprintf(log, "calendar: jev adjudication off: couldn't expand %v\n", cfg.Jev.Unresolved())
+	} else if cfg.Jev.Enabled {
 		adj, err := NewJevAdjudicator(cfg.Jev)
 		if err != nil {
 			_, _ = fmt.Fprintf(log, "calendar: jev adjudication off: %v\n", err)

@@ -31,7 +31,9 @@ type Target struct {
 }
 
 // Targets makes the publishers cfgs configure, in order. log is where
-// they log. An entry that can't be made is an error naming it.
+// they log. An entry that can't be made is an error naming it; one with a
+// value whose ${VAR} or $(command) couldn't be expanded is logged and left
+// out.
 func Targets(cfgs []config.PublishConfig, log io.Writer) ([]Target, error) {
 	if log == nil {
 		log = io.Discard
@@ -46,6 +48,11 @@ func Targets(cfgs []config.PublishConfig, log io.Writer) ([]Target, error) {
 			return nil, fmt.Errorf("[[publish]] %q is configured twice", c.Name)
 		}
 		seen[c.Name] = true
+		if err := c.Unresolved(); err != nil {
+			// Only this publisher is off; the rest still work.
+			_, _ = fmt.Fprintf(log, "publish: [[publish]] %q left out: couldn't expand %v\n", c.Name, err)
+			continue
+		}
 		kind := c.Kind
 		if kind == "" {
 			kind = KindCommand

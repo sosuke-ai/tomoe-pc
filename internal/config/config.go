@@ -27,6 +27,8 @@ type Config struct {
 	// Save can write the original expressions back rather than the resolved
 	// secrets. Populated by expandConfig. Not part of the TOML schema.
 	resolved map[string]resolvedValue
+	// unresolved are the expansions that failed (see Unresolved).
+	unresolved Unresolved
 }
 
 // HotkeyConfig holds global hotkey settings.
@@ -388,6 +390,10 @@ type CalendarPluginConfig struct {
 	// when a meeting recorded that day after the day was fetched matches
 	// nothing (default true): it catches meetings added during the day.
 	RefetchOnMiss *bool `toml:"refetch_on_miss,omitempty"`
+
+	// unresolved is why a value of this entry couldn't be expanded (see
+	// Unresolved), or nil.
+	unresolved error
 }
 
 // Sources is the kinds of calendar source in use: Providers when it lists
@@ -427,6 +433,10 @@ type JevConfig struct {
 	Model                    string `toml:"model"`
 	TopicWeight              int    `toml:"topic_weight"`               // points contributed to the match score (0-100)
 	TranscriptContextSeconds int    `toml:"transcript_context_seconds"` // how much of the transcript's start Jev sees
+
+	// unresolved is why a value of this entry couldn't be expanded (see
+	// Unresolved), or nil.
+	unresolved error
 }
 
 // ICalConfig describes one ICS URL subscription. Multiple entries are
@@ -434,6 +444,10 @@ type JevConfig struct {
 type ICalConfig struct {
 	Name string `toml:"name"` // display name, e.g. "Personal", "Work"
 	URL  string `toml:"url"`  // webcal:// or https:// ICS feed
+
+	// unresolved is why a value of this entry couldn't be expanded (see
+	// Unresolved), or nil.
+	unresolved error
 }
 
 // ParticipantResolverConfig configures an out-of-process resolver Tomoe
@@ -459,6 +473,10 @@ type ParticipantResolverConfig struct {
 	AuthHeader string `toml:"auth_header"`
 	// TimeoutSeconds bounds one resolver call. Default 10.
 	TimeoutSeconds int `toml:"timeout_seconds"`
+
+	// unresolved is why a value of this entry couldn't be expanded (see
+	// Unresolved), or nil.
+	unresolved error
 }
 
 // DefaultConfig returns a Config with sensible defaults.
@@ -638,9 +656,7 @@ func Load(path string) (*Config, error) {
 		return nil, fmt.Errorf("parsing config: %w", err)
 	}
 
-	if err := expandConfig(cfg); err != nil {
-		return nil, fmt.Errorf("expanding config: %w", err)
-	}
+	expandConfig(cfg)
 
 	return cfg, nil
 }
@@ -763,3 +779,19 @@ func (c *Config) MeetingLanguages() []string {
 	}
 	return langs
 }
+
+// Unresolved is why one of the entry's values couldn't be expanded (see
+// Config.Unresolved), or nil: then the ICS feed isn't read.
+func (c ICalConfig) Unresolved() error { return c.unresolved }
+
+// Unresolved is why one of the entry's values couldn't be expanded (see
+// Config.Unresolved), or nil: then the plug-in isn't run.
+func (p CalendarPluginConfig) Unresolved() error { return p.unresolved }
+
+// Unresolved is why the API key couldn't be expanded (see
+// Config.Unresolved), or nil: then Jev isn't used.
+func (j JevConfig) Unresolved() error { return j.unresolved }
+
+// Unresolved is why one of the resolver's values couldn't be expanded (see
+// Config.Unresolved), or nil: then the resolver isn't used.
+func (r ParticipantResolverConfig) Unresolved() error { return r.unresolved }

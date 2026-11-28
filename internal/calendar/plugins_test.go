@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -169,7 +170,6 @@ func entry(name string, f *fakePlugin) config.CalendarPluginConfig {
 }
 
 func TestPluginRequestAndDecode(t *testing.T) {
-	t.Setenv("TOMOE_TEST_AGENT", "agent-7")
 	f := newFakePlugin(t)
 	f.answer(event("Analytical engines", 10, 0, map[string]any{
 		"status":      "Confirmed",
@@ -185,7 +185,7 @@ func TestPluginRequestAndDecode(t *testing.T) {
 	}))
 	clk := &fakeClock{t: at(9, 0)}
 	e := entry("work", f)
-	e.Settings = map[string]any{"agent_id": "${TOMOE_TEST_AGENT}", "plain": "x"}
+	e.Settings = map[string]any{"agent_id": "agent-7", "plain": "x"} // as config.Load expanded them
 	s, _ := pluginService(t, clk, nil, e)
 
 	day, err := s.plugins[0].Ensure(context.Background(), "2026-11-28")
@@ -207,7 +207,7 @@ func TestPluginRequestAndDecode(t *testing.T) {
 		t.Errorf("from isn't local time with its offset: %s", raw)
 	}
 	if req.Settings["agent_id"] != "agent-7" || req.Settings["plain"] != "x" {
-		t.Errorf("settings = %+v, want them expanded", req.Settings)
+		t.Errorf("settings = %+v, want them as configured", req.Settings)
 	}
 
 	if len(day.Events) != 1 {
@@ -416,13 +416,12 @@ func TestBadPluginEntriesAreLeftOut(t *testing.T) {
 		entry("work", f),
 		entry("work", f),
 		config.CalendarPluginConfig{Name: "missing"}, // no tomoe-calendar-missing anywhere
-		config.CalendarPluginConfig{Name: "bad-settings", Command: f.path, Settings: map[string]any{"t": "$(exit 1)"}},
 		config.CalendarPluginConfig{Name: "odd", Kind: "nonesuch"},
 	)
 	if len(s.plugins) != 1 || s.plugins[0].name != "work" {
 		t.Errorf("plugins = %d", len(s.plugins))
 	}
-	for _, want := range []string{`name "../escape"`, `"work" is configured twice`, "tomoe-calendar-missing isn't installed", `"bad-settings" left out`, `no calendar source kind "nonesuch"`} {
+	for _, want := range []string{`name "../escape"`, `"work" is configured twice`, "tomoe-calendar-missing isn't installed", `no calendar source kind "nonesuch"`} {
 		if !strings.Contains(log.String(), want) {
 			t.Errorf("log doesn't say %q:\n%s", want, log.String())
 		}
@@ -694,5 +693,101 @@ func TestZoneName(t *testing.T) {
 	t.Setenv("TZ", "Asia/Dhaka")
 	if got := zoneName(time.Local); got != "Asia/Dhaka" {
 		t.Errorf("zoneName(Local) with TZ = %q", got)
+	}
+}
+
+// TestFailingSettingsHelper: a $(command) in one plug-in's settings that
+// fails never stops config.Load or a save; that plug-in is left out with
+// a log line naming the key (and `tomoe status` says so), and the other
+// sources still match.
+func TestFailingSettingsHelper(t *testing.T) {
+	f := newFakePlugin(t)
+	f.answer(event("Analytical engines", 10, 0, map[string]any{"platform": "Teams"}))
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[calendar]
+enabled = true
+
+[[calendar.plugin]]
+name = "work"
+command = "` + f.path + `"
+settings = { token = "$(exit 7)" }
+
+[[calendar.plugin]]
+name = "team"
+command = "` + f.path + `"
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	log := &syncLog{}
+	s := NewService(NewStore(t.TempDir()), log)
+	s.days = NewDayCache(t.TempDir())
+	s.clock = clock{now: (&fakeClock{t: at(9, 0)}).now, loc: toronto}
+	s.Configure(cfg.Calendar)
+	if len(s.plugins) != 1 || s.plugins[0].name != "team" {
+		t.Fatalf("plugins = %d:\n%s", len(s.plugins), log.String())
+	}
+	if want := `[[calendar.plugin]] "work" left out: couldn't expand calendar.plugin[work].settings.token: $(exit 7) exited 7`; !strings.Contains(log.String(), want) {
+		t.Errorf("log doesn't say %q:\n%s", want, log.String())
+	}
+	if ev := s.MatchSession(context.Background(), meeting("s1", at(10, 2)), ""); ev == nil || ev.Provider != "team" {
+		t.Errorf("match = %+v", ev)
+	}
+	status := strings.Join(Describe(cfg.Calendar, s.days), "\n")
+	if !strings.Contains(status, "work: plug-in left out: couldn't expand calendar.plugin[work].settings.token") {
+		t.Errorf("status:\n%s", status)
+	}
+}
+
+// TestNestedSettingsReachThePlugin: tables nested in settings (inline or
+// as [calendar.plugin.settings] sub-tables) reach the plug-in as JSON
+// objects, strings without a $ untouched.
+func TestNestedSettingsReachThePlugin(t *testing.T) {
+	t.Setenv("TOMOE_TEST_AGENT", "agent-7")
+	f := newFakePlugin(t)
+	f.answer()
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[calendar]
+enabled = true
+
+[[calendar.plugin]]
+name = "work"
+command = "` + f.path + `"
+settings.parameters = { day = "{date}", agent = "${TOMOE_TEST_AGENT}" }
+settings.tags = ["a", "{b}"]
+
+[calendar.plugin.settings.query]
+fields = "subject,start,{end}"
+limit = 50
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, _ := pluginService(t, &fakeClock{t: at(9, 0)}, nil, cfg.Calendar.Plugins...)
+	if _, err := s.plugins[0].Ensure(context.Background(), "2026-11-28"); err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(f.dir, "request.json"))
+	var req struct {
+		Settings map[string]any `json:"settings"`
+	}
+	if err := json.Unmarshal(raw, &req); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{
+		"parameters": map[string]any{"day": "{date}", "agent": "agent-7"},
+		"tags":       []any{"a", "{b}"},
+		"query":      map[string]any{"fields": "subject,start,{end}", "limit": float64(50)},
+	}
+	if !reflect.DeepEqual(req.Settings, want) {
+		t.Errorf("settings the plug-in got:\n%s\nwant %+v", raw, want)
 	}
 }

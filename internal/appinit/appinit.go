@@ -9,6 +9,7 @@ package appinit
 
 import (
 	"fmt"
+	"os"
 
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/gpu"
@@ -46,6 +47,8 @@ func EnsureInitialized(onProgress models.ProgressFunc) (*Result, error) {
 		if err != nil {
 			return nil, fmt.Errorf("loading config %s: %w", config.Path(), err)
 		}
+		// A failed ${VAR}/$(command) only turns off what uses that value.
+		cfg.LogUnresolved(os.Stdout)
 	} else {
 		gpuInfo = gpu.Detect()
 		cfg = config.DefaultConfig()

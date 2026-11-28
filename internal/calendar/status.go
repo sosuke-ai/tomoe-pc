@@ -35,6 +35,10 @@ func Describe(cfg config.CalendarConfig, days *DayCache) []string {
 	}
 	if uses("ical") {
 		for _, e := range cfg.ICal {
+			if err := e.Unresolved(); err != nil {
+				lines = append(lines, fmt.Sprintf("  %s: ICS feed, left out: couldn't expand %v", e.Name, err))
+				continue
+			}
 			lines = append(lines, fmt.Sprintf("  %s: ICS feed", e.Name))
 		}
 	}
@@ -50,6 +54,9 @@ func Describe(cfg config.CalendarConfig, days *DayCache) []string {
 func describePlugin(e config.CalendarPluginConfig, days *DayCache, today string) string {
 	if !ValidSourceName(e.Name) {
 		return fmt.Sprintf("%q: left out (a name is letters, digits, '-' and '_')", e.Name)
+	}
+	if err := e.Unresolved(); err != nil {
+		return fmt.Sprintf("%s: plug-in left out: couldn't expand %v", e.Name, err)
 	}
 	var what string
 	switch {

@@ -263,8 +263,9 @@ func normalizeStatus(s string) string {
 }
 
 // buildPluginSources makes a source for each [[calendar.plugin]] entry. A
-// bad entry (a bad or repeated name, a plug-in that isn't installed,
-// settings that don't expand) is logged and left out; the rest still work.
+// bad entry (a bad or repeated name, a plug-in that isn't installed, a
+// value whose ${VAR} or $(command) couldn't be expanded) is logged and left
+// out; the rest still work.
 func buildPluginSources(entries []config.CalendarPluginConfig, days *DayCache, clk clock, log io.Writer) []*pluginSource {
 	var out []*pluginSource
 	seen := map[string]bool{}
@@ -292,11 +293,11 @@ func buildPluginSources(entries []config.CalendarPluginConfig, days *DayCache, c
 			}
 			command = path
 		}
-		settings, err := config.ExpandSettings(e.Settings, fmt.Sprintf("[[calendar.plugin]] %s settings", e.Name))
-		if err != nil {
-			_, _ = fmt.Fprintf(log, "calendar: [[calendar.plugin]] %q left out: %v\n", e.Name, err)
+		if err := e.Unresolved(); err != nil {
+			_, _ = fmt.Fprintf(log, "calendar: [[calendar.plugin]] %q left out: couldn't expand %v\n", e.Name, err)
 			continue
 		}
+		settings := e.Settings // ${VAR} and $(command) already expanded by config.Load
 		timeout := time.Duration(e.TimeoutSeconds) * time.Second
 		if timeout <= 0 {
 			timeout = DefaultPluginTimeout

@@ -1,6 +1,8 @@
 package config
 
 import (
+	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
@@ -68,7 +70,9 @@ func TestExpandValueReportsCommandFailure(t *testing.T) {
 func TestExpandValueKeepsSecretsOutOfErrors(t *testing.T) {
 	// The command prints a secret to stderr and then fails, which is exactly
 	// what a confused credential helper does.
-	_, err := expandValue("$(printf 'apikey_supersecret' >&2; exit 1)", "config.key")
+	// The command prints the secret (decoded, so the command's own text,
+	// which an error may quote, doesn't hold it).
+	_, err := expandValue("$(echo YXBpa2V5X3N1cGVyc2VjcmV0 | base64 -d >&2; echo YXBpa2V5X3N1cGVyc2VjcmV0 | base64 -d; exit 1)", "config.key")
 	if err == nil {
 		t.Fatal("expected a failure")
 	}
@@ -96,9 +100,7 @@ func TestExpandConfigWalksTheWholeConfig(t *testing.T) {
 		},
 	}
 
-	if err := expandConfig(cfg); err != nil {
-		t.Fatalf("expandConfig: %v", err)
-	}
+	expandConfig(cfg)
 
 	checks := []struct{ got, want, where string }{
 		{cfg.Audio.Device, "hw:0", "audio device"},
@@ -128,9 +130,7 @@ func TestExpandConfigLeavesUntouchedValuesAlone(t *testing.T) {
 	before := *cfg
 	beforeLangs := append([]string(nil), cfg.Multilingual.Languages...)
 
-	if err := expandConfig(cfg); err != nil {
-		t.Fatalf("expandConfig: %v", err)
-	}
+	expandConfig(cfg)
 
 	if cfg.Hotkey.Binding != before.Hotkey.Binding {
 		t.Errorf("hotkey binding changed: %q → %q", before.Hotkey.Binding, cfg.Hotkey.Binding)
@@ -156,13 +156,11 @@ func TestExpandConfigRecordsResolutions(t *testing.T) {
 	cfg := &Config{
 		Transcription: TranscriptionConfig{HotwordsFile: "${TOMOE_TEST_KEY}"},
 	}
-	if err := expandConfig(cfg); err != nil {
-		t.Fatalf("expandConfig: %v", err)
-	}
+	expandConfig(cfg)
 	if cfg.Transcription.HotwordsFile != "apikey_from_env" {
 		t.Fatalf("hotwords_file = %q, want %q", cfg.Transcription.HotwordsFile, "apikey_from_env")
 	}
-	rv, ok := cfg.resolved["config.transcription.hotwords_file"]
+	rv, ok := cfg.resolved["transcription.hotwords_file"]
 	if !ok {
 		t.Fatalf("no resolved entry for hotwords_file; keys: %v", keys(cfg.resolved))
 	}
@@ -183,9 +181,7 @@ func TestUnexpandForWriteRestoresSecrets(t *testing.T) {
 	cfg := &Config{
 		Transcription: TranscriptionConfig{HotwordsFile: "${TOMOE_TEST_KEY}"},
 	}
-	if err := expandConfig(cfg); err != nil {
-		t.Fatalf("expandConfig: %v", err)
-	}
+	expandConfig(cfg)
 	if cfg.Transcription.HotwordsFile != "apikey_from_env" {
 		t.Fatalf("post-expand hotwords_file = %q", cfg.Transcription.HotwordsFile)
 	}
@@ -210,9 +206,7 @@ func TestUnexpandForWriteLeavesEditedValuesAlone(t *testing.T) {
 	cfg := &Config{
 		Transcription: TranscriptionConfig{HotwordsFile: "${TOMOE_TEST_KEY}"},
 	}
-	if err := expandConfig(cfg); err != nil {
-		t.Fatalf("expandConfig: %v", err)
-	}
+	expandConfig(cfg)
 	// User replaced the resolved value with something new.
 	cfg.Transcription.HotwordsFile = "/etc/tomoe/hotwords.txt"
 
@@ -294,35 +288,163 @@ func keys[K comparable, V any](m map[K]V) []K {
 	return out
 }
 
-func TestExpandSettings(t *testing.T) {
+// TestLoadExpandsSettingsTables: settings = { ... } values, nested tables
+// and arrays included, are expanded; strings without a $ and other
+// values are left exactly as they were.
+func TestLoadExpandsSettingsTables(t *testing.T) {
 	t.Setenv("TOMOE_TEST_AGENT", "agent-7")
-	in := map[string]any{
-		"agent_id": "${TOMOE_TEST_AGENT}",
-		"token":    "$(printf secret)",
-		"price":    "$$5",
-		"count":    int64(3),
-		"nested":   map[string]any{"who": "${TOMOE_TEST_AGENT}"},
-		"list":     []any{"a", "${TOMOE_TEST_AGENT}"},
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[[publish]]
+name = "mark"
+settings = { token = "$(printf secret)", price = "$$5" }
+
+[[calendar.plugin]]
+name = "work"
+settings.parameters = { day = "{date}", who = "${TOMOE_TEST_AGENT}" }
+settings.list = ["a", "${TOMOE_TEST_AGENT}", 3]
+settings.count = 3
+
+[calendar.plugin.settings.deep]
+note = "plain {text} [kept]"
+agent = "${TOMOE_TEST_AGENT}"
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
 	}
-	got, err := ExpandSettings(in, "[[calendar.plugin]] work settings")
+	cfg, err := Load(path)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got["agent_id"] != "agent-7" || got["token"] != "secret" || got["price"] != "$5" || got["count"] != int64(3) {
-		t.Errorf("expanded = %+v", got)
+	if got := cfg.Publish[0].Settings; got["token"] != "secret" || got["price"] != "$5" {
+		t.Errorf("publish settings = %+v", got)
 	}
-	if got["nested"].(map[string]any)["who"] != "agent-7" || got["list"].([]any)[1] != "agent-7" {
-		t.Errorf("nested = %+v, list = %+v", got["nested"], got["list"])
+	settings := cfg.Calendar.Plugins[0].Settings
+	params, _ := settings["parameters"].(map[string]any)
+	deep, _ := settings["deep"].(map[string]any)
+	list, _ := settings["list"].([]any)
+	if params["day"] != "{date}" || params["who"] != "agent-7" || deep["note"] != "plain {text} [kept]" || deep["agent"] != "agent-7" {
+		t.Errorf("nested settings = %+v", settings)
 	}
-	if in["agent_id"] != "${TOMOE_TEST_AGENT}" || in["nested"].(map[string]any)["who"] != "${TOMOE_TEST_AGENT}" {
-		t.Errorf("the settings given were changed: %+v", in)
+	if len(list) != 3 || list[0] != "a" || list[1] != "agent-7" || settings["count"] != int64(3) {
+		t.Errorf("settings list/count = %+v, %v", list, settings["count"])
 	}
 
-	_, err = ExpandSettings(map[string]any{"token": "$(echo leaked; exit 3)"}, "[[calendar.plugin]] work settings")
-	if err == nil || !strings.Contains(err.Error(), "work settings.token") || strings.Contains(err.Error(), "leaked") {
-		t.Errorf("err = %v: want where it failed, never the output", err)
+	// Saved, the references go back as written, the secret never.
+	if err := Save(cfg, path); err != nil {
+		t.Fatal(err)
 	}
-	if got, err := ExpandSettings(nil, "x"); got != nil || err != nil {
-		t.Errorf("nil settings: %v, %v", got, err)
+	data, _ := os.ReadFile(path)
+	for _, want := range []string{"$(printf secret)", "${TOMOE_TEST_AGENT}"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("saved config lost %q:\n%s", want, data)
+		}
+	}
+	if strings.Contains(string(data), "agent-7") || strings.Contains(string(data), "'secret'") || strings.Contains(string(data), `"secret"`) {
+		t.Errorf("saved config holds an expanded value:\n%s", data)
+	}
+	if params["who"] != "agent-7" {
+		t.Error("saving changed the loaded config")
+	}
+}
+
+// TestFailedExpansionIsNotFatal: a helper that fails or hangs never stops
+// Load; the value is left empty, the failure is kept under its key path
+// for whatever uses it, and Save writes the reference back.
+func TestFailedExpansionIsNotFatal(t *testing.T) {
+	saved := expandCommandTimeout
+	expandCommandTimeout = 200 * time.Millisecond
+	t.Cleanup(func() { expandCommandTimeout = saved })
+	path := filepath.Join(t.TempDir(), "config.toml")
+	body := `[transcription]
+hotwords_file = "$(exit 4)"
+
+[calendar]
+enabled = true
+
+[calendar.jev]
+enabled = true
+api_key = "$(sleep 5)"
+
+[[calendar.ical]]
+name = "Personal"
+url = "https://example.com/p.ics"
+
+[[calendar.plugin]]
+name = "work"
+settings = { token = "$(pass-show-nonesuch work/token)", day = "{date}" }
+
+[[calendar.plugin]]
+name = "team"
+settings = { token = "fine" }
+
+[[publish]]
+name = "mark"
+settings = { pat = "$(exit 1)" }
+`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := Load(path)
+	if err != nil {
+		t.Fatalf("Load failed over a helper: %v", err)
+	}
+	if cfg.Transcription.HotwordsFile != "" || cfg.Calendar.Plugins[0].Settings["token"] != "" {
+		t.Errorf("failed values aren't empty: %q, %q", cfg.Transcription.HotwordsFile, cfg.Calendar.Plugins[0].Settings["token"])
+	}
+	want := map[string]string{
+		"transcription.hotwords_file":          "transcription.hotwords_file: $(exit 4) exited 4",
+		"calendar.jev.api_key":                 "calendar.jev.api_key: $(sleep 5) timed out after 200ms",
+		"calendar.plugin[work].settings.token": "calendar.plugin[work].settings.token: $(pass-show-nonesuch work/token) exited 127",
+		"publish[mark].settings.pat":           "publish[mark].settings.pat: $(exit 1) exited 1",
+	}
+	got := cfg.Unresolved()
+	if len(got) != len(want) {
+		t.Errorf("unresolved = %v", got.Lines())
+	}
+	for k, v := range want {
+		if got[k] != v {
+			t.Errorf("unresolved[%s] = %q, want %q", k, got[k], v)
+		}
+	}
+	// Each consumer sees only its own.
+	if err := cfg.Calendar.Plugins[0].Unresolved(); err == nil || !strings.Contains(err.Error(), "settings.token") {
+		t.Errorf("work: %v", err)
+	}
+	if err := cfg.Calendar.Plugins[1].Unresolved(); err != nil {
+		t.Errorf("team: %v", err)
+	}
+	if cfg.Calendar.ICal[0].Unresolved() != nil || cfg.Calendar.ParticipantResolver.Unresolved() != nil {
+		t.Error("an entry with nothing to expand reports a failure")
+	}
+	if cfg.Calendar.Jev.Unresolved() == nil || cfg.Publish[0].Unresolved() == nil {
+		t.Error("jev or publish don't see their failures")
+	}
+	if cfg.Calendar.Plugins[0].Settings["day"] != "{date}" {
+		t.Error("the entry's other settings were touched")
+	}
+
+	// Saved, every reference is written back as it was.
+	if err := Save(cfg, path); err != nil {
+		t.Fatal(err)
+	}
+	data, _ := os.ReadFile(path)
+	for _, ref := range []string{"$(exit 4)", "$(sleep 5)", "$(pass-show-nonesuch work/token)", "$(exit 1)"} {
+		if !strings.Contains(string(data), ref) {
+			t.Errorf("saved config lost %q:\n%s", ref, data)
+		}
+	}
+	var log strings.Builder
+	cfg.LogUnresolved(&log)
+	if strings.Count(log.String(), "couldn't expand") != 4 {
+		t.Errorf("log:\n%s", log.String())
+	}
+}
+
+func TestEntryPath(t *testing.T) {
+	names := []string{"work", "", "dup", "dup", "a.b"}
+	for i, want := range []string{"calendar.plugin[work]", "calendar.plugin[1]", "calendar.plugin[2]", "calendar.plugin[3]", "calendar.plugin[4]"} {
+		if got := entryPath("calendar.plugin", names, i); got != want {
+			t.Errorf("entryPath(%d) = %q, want %q", i, got, want)
+		}
 	}
 }

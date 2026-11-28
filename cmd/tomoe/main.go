@@ -309,6 +309,9 @@ var statusCmd = &cobra.Command{
 			for _, line := range icalendar.Describe(cfg.Calendar, nil) {
 				fmt.Printf("  %s\n", line)
 			}
+			for _, line := range cfg.Unresolved().Lines() {
+				fmt.Printf("  Unexpanded:  %s (left empty; what uses it is off)\n", line)
+			}
 		} else {
 			fmt.Printf("Config: not found (run 'tomoe init')\n")
 		}
@@ -747,6 +750,12 @@ var configCmd = &cobra.Command{
 		}
 
 		fmt.Print(string(data))
+		if cfg, err := config.Load(cfgPath); err == nil && len(cfg.Unresolved()) > 0 {
+			fmt.Println("\n# These values couldn't be expanded; each is left empty and what uses it is off:")
+			for _, line := range cfg.Unresolved().Lines() {
+				fmt.Printf("#   %s\n", line)
+			}
+		}
 		return nil
 	},
 }

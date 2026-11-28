@@ -25,7 +25,15 @@ type PublishConfig struct {
 	Auto bool `toml:"auto"`
 	// TimeoutSeconds bounds one push (default 120).
 	TimeoutSeconds int `toml:"timeout_seconds,omitempty"`
-	// Settings are the publisher's own, passed through as written. Keep
-	// secrets out of them: point to a file or an environment variable.
+	// Settings are the publisher's own, passed through with ${VAR} and
+	// $(command) expanded (so a secret can stay out of the file).
 	Settings map[string]any `toml:"settings,omitempty"`
+
+	// unresolved is why a value of this entry couldn't be expanded (see
+	// Unresolved), or nil.
+	unresolved error
 }
+
+// Unresolved is why one of the entry's values couldn't be expanded (see
+// Config.Unresolved), or nil: then the publisher isn't used.
+func (p PublishConfig) Unresolved() error { return p.unresolved }
