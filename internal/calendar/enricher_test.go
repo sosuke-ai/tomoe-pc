@@ -378,3 +378,28 @@ func TestTitleLikeness(t *testing.T) {
 		}
 	}
 }
+
+// TestPoolScheduleDoesntBlockAMeeting: a hotkey recording at 09:05, a
+// 06:00–09:25 entry nobody joins (no attendees, no location) and a
+// 09:00–09:30 Teams meeting with 12 people: the meeting, whether or not
+// the recording's end is known.
+func TestPoolScheduleDoesntBlockAMeeting(t *testing.T) {
+	day := time.Date(2026, 11, 25, 0, 0, 0, 0, time.UTC)
+	at := func(hh, mm int) time.Time {
+		return day.Add(time.Duration(hh)*time.Hour + time.Duration(mm)*time.Minute)
+	}
+	events := []calendar.Event{
+		{Title: "Pool schedule", StartTime: at(6, 0), EndTime: at(9, 25)},
+		{EventID: "m", Title: "Weekly sync", StartTime: at(9, 0), EndTime: at(9, 30), Platform: "Teams", ParticipantCount: 12},
+	}
+	en, err := NewDefaultEnricher(defaultCalendarCfg(), []Provider{&fakeProvider{name: "work", events: events}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, end := range []time.Time{at(9, 28), {}} {
+		got, err := en.Enrich(context.Background(), calendar.MatchInput{SessionID: "s", StartTime: at(9, 5), EndTime: end})
+		if err != nil || got == nil || got.Title != "Weekly sync" || got.MatchReason != ReasonOnlyEvent {
+			t.Errorf("end %v: match = %+v, %v", end, got, err)
+		}
+	}
+}
