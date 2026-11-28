@@ -109,6 +109,7 @@ type Clip struct {
 const (
 	FromTile  = "tile"  // the person's own tile was lit
 	FromNamed = "named" // the user named the speaker
+	FromTeams = "teams" // the meeting's Teams transcript named the speaker
 )
 
 // Heard is what one meeting taught a profile.

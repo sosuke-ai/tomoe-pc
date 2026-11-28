@@ -76,6 +76,7 @@ tomoe model status                    # Show model info + integrity check
 tomoe session list                    # List all saved sessions
 tomoe session re-transcribe <id>      # Re-process a session's audio (re-identify speakers)
 tomoe session replay <id>             # Compare the default pipeline with your config on a session's audio
+tomoe session teams-align <id> <file.vtt> --apply  # Name a meeting's speakers from its Teams transcript; teaches voice profiles
 tomoe tune <id> --ref <transcript>    # Find the best speaker-naming settings from a session recorded for tuning
 tomoe devices                         # List audio input devices
 tomoe config                          # Print current config

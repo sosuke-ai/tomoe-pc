@@ -1325,6 +1325,86 @@ in the transcript, and none moved away from one. It applies where saved
 meetings' reads are used (rediarizing, learning voice profiles, their
 clips); a meeting being recorded has no `calendar.json` yet.
 
+## Linux: Teams transcripts teach voice profiles (2026-11-27)
+
+On Linux there's no meeting window to read, so speakers were never named
+there unless the user renamed each one, and voice profiles never learnt
+anything. These measurements use 19 meetings recorded on Linux
+(2026-11-16 to 11-25; 21 to 82 min; 1 to 14 remote speakers; about 13 h)
+with each meeting's Teams transcript downloaded as WebVTT.
+
+**Scoring.** The reference is the Teams transcript, placed on the audio by
+cross-correlating the system-audio track's speech with the remote
+speakers' captions (and the mic's with the user's): ±0.1 s, no drift
+over 80 minutes. Each system-audio line of the saved transcript takes the
+reference person who speaks most during it; a line is right when its
+label maps to that person under the best one-to-one label↔person map
+(weighted by words). A meeting room is one Teams name for several people,
+so every label whose main person is a room maps to the room. "You" isn't
+scored: 95% of the mic's words are under the user's own captions, and
+most of the rest is the user talking while muted.
+
+### Placing a downloaded transcript
+
+A Teams .vtt has times from when transcription started, which it doesn't
+record. `teams-align <session> <file.vtt>` finds the start from what was
+said, as teams-align finds its shift, but at any offset: transcripts here
+started anywhere from 20 minutes before the recording to 29 minutes into
+it, and one 4-minute recording sat an hour into its transcript.
+
+| | |
+|---|---|
+| transcripts placed | 20 of 23 (156 to 7,214 agreeing three-word sequences) |
+| placed vs the speech-activity alignment | the same within 1–3 s (these builds stamp lines about a second after their speech) |
+| refused | 3, each another meeting's that overlapped the recording in time (2 agreeing sequences each) |
+
+### Voice profiles taught by Teams
+
+A meeting's transcript teaches each Teams-named remote speaker's voice:
+the fingerprints whose speech is at least 80% under that name, as for a
+lit tile. Rooms, overlapping captions and the user (the Teams name on
+the "You" lines) teach nothing. Profiles were then matched to the other
+meetings' diarized speakers with today's rules: similarity ≥ 0.7, 0.1
+over the runner-up, one speaker per profile, and a profile names anyone
+only once heard in two meetings. By seconds of remote speech:
+
+| Profiles learnt from | Named right | Named wrong | Unnamed |
+|---|---|---|---|
+| all the other 18 meetings | 77.2% | 0.2% | 22.7% |
+| only earlier meetings (as they'd accumulate) | 54.0% | 0.1% | 45.8% |
+| only earlier meetings, profiles used after one meeting | 64.1% | 2.4% | 33.5% |
+
+Unnamed speech is mostly people heard in only one of the 19 meetings: 33
+remote people spoke for 20 s or more, 11 of them in two or more meetings.
+The two-meeting rule is what keeps wrong names rare; with it off, one
+meeting's voice named someone else in later meetings. A room's voices
+were named too (Teams can't say whether rightly): in the one room meeting,
+its main voice matched a remote attendee of other meetings at 0.92.
+
+**End to end, through `tomoe`** (copies of the sessions in a scratch
+data directory, `voice_profiles` on). Five meetings of two recurring
+series (three daily standups, two of another team's) were given
+fingerprints (`session re-transcribe`) and their transcripts
+(`teams-align <id> <file.vtt> --apply`): their remote words were 98.0%
+under the right Teams name, and they taught 8 profiles. Five later
+meetings of the same series then got fingerprints and nothing else, so
+their names come only from the profiles:
+
+| Meeting | Remote words under the right name | Under a wrong one |
+|---|---|---|
+| standup, 3 remote speakers | 94.8% | 1.4% |
+| standup, 1 | 100% | 0% |
+| standup, 3 | 98.3% | 1.7% |
+| standup, 3 | 95.7% | 4.3% |
+| the other team's, 5 (72 min) | 72.0% | 0.4% |
+| all five | 80.4% | 0.9% |
+
+Every speaker a profile named was named rightly; the words under a wrong
+name are the diarizer's (lines given the wrong speaker), not the
+profiles'. In the 72-minute meeting, two of the three unnamed people had
+been heard in only one earlier meeting (their profiles weren't in use
+yet) and one in none.
+
 ## Open questions
 
 - **Short turns.** Words in 1–3 word turns are right 30–55% of the time

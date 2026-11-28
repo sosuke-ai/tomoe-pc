@@ -275,7 +275,83 @@ func LearnSaved(m config.MeetingConfig, dir string, sess *session.Session, hints
 	}
 	learned := voicesFromTilesSkipping(p, hints, info.Offset, unsureAt(sess.Segments, unsureLabels(sess)))
 	learned = append(learned, VoicesFromSpeakers(p, info.Offset, SpeakerAt(sess.Segments, GivenName))...)
-	return store.Learn(sess.ID, sess.CreatedAt, learned)
+	if tr := session.ReadTeamsTranscript(dir); tr != nil {
+		if who := TeamsSpeakerAt(sess, tr); who != nil {
+			learned = append(learned, voicesBy(p, info.Offset, who, voices.FromTeams)...)
+		}
+	}
+	return store.Learn(sess.ID, sess.CreatedAt, mergeLearned(learned))
+}
+
+// TeamsSpeakerAt is who the meeting's Teams transcript says spoke at
+// session time t, with the transcript placed on the recording's clock from
+// what was said (session.AlignTeams), or nil when the words don't line up.
+// It is "" where nobody, or more than one person, is talking, and for a
+// meeting room (one name for everyone in the room) and for the meeting's
+// own user, whose voice is on the microphone, which isn't diarized: their
+// Teams name is the one that covers most of the "You" lines.
+//
+// Teams names each speaker from their own audio stream, so this is as
+// good as a lit tile, and better: it needs no window to read.
+func TeamsSpeakerAt(sess *session.Session, tr *session.TeamsTranscript) func(t float64) string {
+	spans := tr.Spans(sess.CreatedAt)
+	a := session.AlignTeams(sess.Segments, spans, session.DefaultTeamsAlignParams())
+	if a.ShiftFrom != session.ShiftFromText {
+		return nil
+	}
+	owner := ""
+	for _, l := range a.Labels {
+		if l.Label == "You" && len(l.Names) > 0 && l.Overlapped > 0 && l.Names[0].Seconds/l.Overlapped >= 0.5 {
+			owner = l.Names[0].Name
+		}
+	}
+	type span struct {
+		start, end float64
+		name       string
+	}
+	var ss []span
+	for _, sp := range spans {
+		if sp.Speaker == owner || IsRoomTile(sp.Speaker) || !learnableName(sp.Speaker) {
+			// Kept as "nobody" rather than dropped, so speech by the
+			// owner or a room under another's turn isn't credited to them.
+			ss = append(ss, span{sp.Start + a.Shift, sp.End + a.Shift, ""})
+			continue
+		}
+		ss = append(ss, span{sp.Start + a.Shift, sp.End + a.Shift, sp.Speaker})
+	}
+	sort.Slice(ss, func(i, j int) bool { return ss[i].start < ss[j].start })
+	return func(t float64) string {
+		i := sort.Search(len(ss), func(i int) bool { return ss[i].start > t }) - 1
+		name, found := "", false
+		for ; i >= 0 && t-ss[i].start <= 120; i-- {
+			if t > ss[i].end {
+				continue
+			}
+			if found && ss[i].name != name {
+				return "" // two people at once
+			}
+			name, found = ss[i].name, true
+		}
+		return name
+	}
+}
+
+// mergeLearned pools what a meeting's Teams transcript taught under a name
+// into what the meeting window or the user's own names taught under it,
+// since a meeting teaches a profile once (the first source and clip are
+// kept). Other entries are left as they were.
+func mergeLearned(in []voices.Learned) []voices.Learned {
+	at := map[string]int{}
+	var out []voices.Learned
+	for _, l := range in {
+		if i, ok := at[l.Name]; ok && l.Source == voices.FromTeams {
+			out[i].Voice.Merge(l.Voice)
+			continue
+		}
+		at[l.Name] = len(out)
+		out = append(out, l)
+	}
+	return out
 }
 
 // learnableName reports whether a tile's name can be a person's: the

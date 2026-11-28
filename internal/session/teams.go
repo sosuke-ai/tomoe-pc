@@ -12,16 +12,24 @@ import (
 )
 
 // teamsFileName is the Microsoft Teams transcript of the meeting a session
-// recorded, written into the session's folder by a companion app. Tomoe
-// only reads it: it never writes, changes or deletes it.
+// recorded, written into the session's folder by a companion app, or by
+// Tomoe itself when a transcript is imported (tomoe session teams-import).
+// Tomoe never changes or deletes a companion app's file.
 const teamsFileName = "teams.json"
 
-// teamsWriter and teamsSource are the only writer and source whose
-// teams.json is trusted (the same writer as calendar.json).
+// teamsSource is the only source whose teams.json is read; TeamsWriterTomoe
+// is the writer of a transcript Tomoe imported. A companion app's file
+// carries calendarWriter.
 const (
-	teamsWriter = calendarWriter
-	teamsSource = "teams"
+	teamsSource      = "teams"
+	TeamsWriterTomoe = "tomoe"
 )
+
+// trustedTeamsWriter reports whether teams.json from writer is read: the
+// companion app's, or one Tomoe imported.
+func trustedTeamsWriter(writer string) bool {
+	return writer == calendarWriter || writer == TeamsWriterTomoe
+}
 
 // Bounds on what is read from teams.json. A long meeting's transcript is
 // a few hundred kilobytes and a few thousand turns.
@@ -33,11 +41,13 @@ const (
 )
 
 // TeamsTurn is one speaker turn of a Teams transcript. Offset is seconds
-// from the transcript's Start. A turn has no end of its own: it lasts
-// until the next turn starts (see TeamsTranscript.Spans).
+// from the transcript's Start. End, when set (a WebVTT export has it), is
+// when the turn ends; otherwise a turn lasts until the next turn starts
+// (see TeamsTranscript.Spans).
 type TeamsTurn struct {
 	Speaker string  `json:"speaker"`
 	Offset  float64 `json:"offset"`
+	End     float64 `json:"end,omitempty"`
 	Text    string  `json:"text"`
 }
 
@@ -77,7 +87,7 @@ func ReadTeamsTranscript(dir string) *TeamsTranscript {
 		return nil
 	}
 	var t TeamsTranscript
-	if json.Unmarshal(data, &t) != nil || t.Writer != teamsWriter || t.Source != teamsSource || t.Start.IsZero() {
+	if json.Unmarshal(data, &t) != nil || !trustedTeamsWriter(t.Writer) || t.Source != teamsSource || t.Start.IsZero() {
 		return nil
 	}
 	if len(t.Turns) > maxTeamsTurns {
@@ -88,6 +98,9 @@ func ReadTeamsTranscript(dir string) *TeamsTranscript {
 		tr.Speaker = cleanName(tr.Speaker, maxTeamsSpeaker)
 		if tr.Speaker == "" || math.IsNaN(tr.Offset) || tr.Offset < 0 || tr.Offset > maxTeamsSeconds {
 			continue
+		}
+		if math.IsNaN(tr.End) || tr.End <= tr.Offset || tr.End > maxTeamsSeconds {
+			tr.End = 0 // no usable end: the turn runs to the next one
 		}
 		turns = append(turns, tr)
 	}
@@ -141,8 +154,9 @@ type TeamsSpan struct {
 }
 
 // Spans places the transcript's turns on the clock of a session created at
-// created: each turn lasts until the next turn starts, at most
-// maxTeamsTurnSeconds (and not past the transcript's End, when known).
+// created: each turn lasts until its own end when the transcript has one,
+// else until the next turn starts, at most maxTeamsTurnSeconds (and not
+// past the transcript's End, when known).
 func (t *TeamsTranscript) Spans(created time.Time) []TeamsSpan {
 	base := t.Start.Sub(created).Seconds()
 	end := math.Inf(1)
@@ -152,12 +166,16 @@ func (t *TeamsTranscript) Spans(created time.Time) []TeamsSpan {
 	spans := make([]TeamsSpan, 0, len(t.Turns))
 	for i, tr := range t.Turns {
 		stop := tr.Offset + maxTeamsTurnSeconds
-		// Until the next turn that starts later: turns that overlap share
-		// a start time, and each lasts as long as the other.
-		for _, next := range t.Turns[i+1:] {
-			if next.Offset > tr.Offset {
-				stop = math.Min(stop, next.Offset)
-				break
+		if tr.End > tr.Offset {
+			stop = math.Min(stop, tr.End)
+		} else {
+			// Until the next turn that starts later: turns that overlap
+			// share a start time, and each lasts as long as the other.
+			for _, next := range t.Turns[i+1:] {
+				if next.Offset > tr.Offset {
+					stop = math.Min(stop, next.Offset)
+					break
+				}
 			}
 		}
 		if tr.Offset < end {

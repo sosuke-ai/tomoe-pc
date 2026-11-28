@@ -21,11 +21,11 @@ import (
 
 // sessionTeamsAlignCmd names a saved meeting's speakers from the Teams
 // transcript of the same meeting (teams.json, written into the session's
-// folder by the companion app). A report by default; --apply saves,
-// keeping a backup.
+// folder by the companion app, or imported from a .vtt download). A
+// report by default; --apply saves, keeping a backup.
 var sessionTeamsAlignCmd = &cobra.Command{
-	Use:   "teams-align <session-id> | --all",
-	Short: "Name a saved meeting's speakers from its Teams transcript (teams.json); a report unless --apply",
+	Use:   "teams-align <session-id> [transcript.vtt] | --all",
+	Short: "Name a saved meeting's speakers from its Teams transcript (teams.json, or a .vtt you downloaded); a report unless --apply",
 	Long: `Lines a saved meeting up with the Teams transcript of the same meeting,
 finds the clock offset between them from what was said, and proposes a
 Teams name for each speaker label that one Teams name clearly covers (at
@@ -33,12 +33,22 @@ least 30 s of overlap, 60% of the label's overlapped speech, twice the
 runner-up's). When the words don't line up (another meeting's transcript),
 nothing is proposed.
 
+The transcript is the session's teams.json, written by a companion app,
+or a Teams transcript downloaded as WebVTT (.vtt) given after the session
+ID: Tomoe then finds where it starts in the recording from what was said,
+at any offset, refuses one whose words don't line up, and saves it as
+the session's teams.json. A companion app's teams.json is never replaced;
+one imported before is replaced by importing again.
+
 Nothing changes without --apply. --apply renames only labels Tomoe named
 ("Person N" and "Person N (Name)"), as "Person N (Teams name)", backing up
-session.json first; "You" and names you gave are never changed.
+session.json first; "You" and names you gave are never changed. With voice
+profiles on ([meeting] voice_profiles), --apply also learns each
+Teams-named person's voice from the meeting's fingerprints, as for a lit
+tile: a profile names voices once heard in two meetings.
 
 --all reports every saved meeting with a Teams transcript (never saves).`,
-	Args: cobra.MaximumNArgs(1),
+	Args: cobra.MaximumNArgs(2),
 	RunE: runTeamsAlign,
 }
 
@@ -299,7 +309,7 @@ func runTeamsAlign(cmd *cobra.Command, args []string) error {
 		return errors.New("give a session ID or --all, not both")
 	case all:
 		return teamsAlignAll(store, p, asJSON)
-	case len(args) != 1:
+	case len(args) == 0:
 		return errors.New("give a session ID, or --all")
 	}
 
@@ -307,9 +317,14 @@ func runTeamsAlign(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	if len(args) == 2 {
+		if err := importTeamsVTT(store, sess, args[1], asJSON); err != nil {
+			return err
+		}
+	}
 	tr := store.TeamsTranscript(sess.ID)
 	if tr == nil {
-		return fmt.Errorf("session %s has no Teams transcript (teams.json)", sess.ID)
+		return fmt.Errorf("session %s has no Teams transcript (teams.json); give a .vtt download of it after the session ID", sess.ID)
 	}
 	plan := planTeams(sess, tr, p)
 	if apply {
@@ -323,6 +338,9 @@ func runTeamsAlign(cmd *cobra.Command, args []string) error {
 			}
 			plan.Saved = true
 		}
+	}
+	if apply {
+		defer learnFromTeams(sess, asJSON)
 	}
 	if asJSON {
 		return printJSON(plan)
@@ -478,4 +496,70 @@ func teamsAlignAll(store *session.Store, p session.TeamsAlignParams, asJSON bool
 		t.ByOutcome[outAgree], t.ByOutcome[outFill], t.ByOutcome[outSpelling], t.ByOutcome[outReplace],
 		t.ByOutcome[outKeptGiven], t.ByOutcome[outKeptMic], t.ByOutcome[outKeptRoom], t.ShiftsFromText, t.Sessions, t.ShiftsAtEdge)
 	return nil
+}
+
+// importTeamsVTT saves a Teams transcript downloaded as WebVTT as sess's
+// teams.json, placed on the recording's clock from what was said.
+func importTeamsVTT(store *session.Store, sess *session.Session, path string, quiet bool) error {
+	f, err := os.Open(path)
+	if err != nil {
+		return err
+	}
+	turns, err := session.ParseTeamsVTT(f)
+	f.Close()
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	tr, anchors, err := session.ImportTeamsVTT(sess, turns, "")
+	if err != nil {
+		return fmt.Errorf("%s: %w", path, err)
+	}
+	if err := store.WriteTeamsTranscript(sess.ID, tr, true); err != nil {
+		return err
+	}
+	if !quiet {
+		fmt.Printf("Saved %s (%d captions) as the session's teams.json: it starts %s into the recording (%d word sequences agree).\n\n",
+			filepath.Base(path), len(turns), fmtOffset(tr.Start.Sub(sess.CreatedAt)), anchors)
+	}
+	return nil
+}
+
+// learnFromTeams teaches voice profiles from a session's Teams transcript
+// (and the meeting window's names), when profiles are on and the session
+// has its fingerprints.
+func learnFromTeams(sess *session.Session, quiet bool) {
+	cfg, err := config.Load(config.Path())
+	say := func(format string, a ...any) {
+		if !quiet {
+			fmt.Printf(format, a...)
+		}
+	}
+	if err != nil {
+		say("Voice profiles: not learnt (%v)\n", err)
+		return
+	}
+	if !cfg.Meeting.VoiceProfiles {
+		say("Voice profiles are off ([meeting] voice_profiles), so no voices were learnt.\n")
+		return
+	}
+	dir := filepath.Join(config.SessionDir(), sess.ID)
+	if _, err := os.Stat(filepath.Join(dir, "diarization.gob")); err != nil {
+		say("Voice profiles: the meeting has no fingerprints (diarization.gob, kept for meetings diarized while recorded), so no voices were learnt.\n")
+		return
+	}
+	names, err := diarize.LearnSaved(cfg.Meeting, dir, sess, savedHints(dir, sess, cfg.Meeting.SnapReadsToInvitees))
+	if err != nil {
+		say("Voice profiles: not learnt (%v)\n", err)
+		return
+	}
+	say("Voice profiles: learnt %d voices from the meeting.\n", len(names))
+}
+
+func fmtOffset(d time.Duration) string {
+	sign := ""
+	if d < 0 {
+		sign, d = "-", -d
+	}
+	d = d.Round(time.Second)
+	return fmt.Sprintf("%s%d:%02d", sign, int(d.Minutes()), int(d.Seconds())%60)
 }
