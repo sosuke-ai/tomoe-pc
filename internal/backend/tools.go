@@ -266,7 +266,7 @@ func wantsBengali(cfg *config.Config) bool {
 
 // runStreaming runs cmd, reporting each line of its output as a
 // tools:progress message for id.
-func (a *App) runStreaming(id string, cmd *exec.Cmd) error {
+func (a *App) runStreaming(id string, cmd *exec.Cmd) error { //nolint:unused // called from tools_darwin.go only
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	if err := cmd.Start(); err != nil {
