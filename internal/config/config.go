@@ -156,14 +156,25 @@ type MeetingConfig struct {
 	DiarizeRoomSplit   bool    `toml:"diarize_room_split"`
 	RoomSplitThreshold float64 `toml:"room_split_threshold"`
 	RoomSplitMerge     float64 `toml:"room_split_merge"`
-	// VoiceProfiles keeps a voice profile for each person, learnt from
-	// meetings where their own tile was lit or the user named them
-	// (DataDir/voices.json, fingerprints only), and names speakers the
-	// meeting window can't (in a room, on the phone, with no window) by
-	// who they sound like: at least VoiceProfileThreshold alike, ahead of
-	// the next profile by VoiceProfileMargin. On saved meetings: 112 of
-	// 119 voices named, all right; 1 of 57 voices with no profile
-	// misnamed. false: no profiles kept or used, as before.
+	// VoiceRecognition picks the engine that recognizes people by voice
+	// across meetings (see package voiceid): "" or "none" for none, the
+	// default, so no voice prints are kept or used and speakers are named
+	// only from the meeting itself (its window's tiles, the user's names,
+	// its Teams transcript); "local" for the built-in voice profiles
+	// (internal/voices); or the name of an engine an embedding project
+	// registered. Use VoiceEngine, which honours VoiceProfiles.
+	//
+	// The local engine keeps a voice profile for each person, learnt from
+	// meetings where their own tile was lit, the user named them or the
+	// meeting's Teams transcript did (DataDir/voices/<speaker model>.json,
+	// fingerprints only), and names speakers the meeting window can't (in
+	// a room, on the phone, with no window) by who they sound like: at
+	// least VoiceProfileThreshold alike, ahead of the next profile by
+	// VoiceProfileMargin. On saved meetings: 112 of 119 voices named, all
+	// right; 1 of 57 voices with no profile misnamed.
+	VoiceRecognition string `toml:"voice_recognition"`
+	// VoiceProfiles is the older switch for the local engine: true with
+	// VoiceRecognition unset is VoiceRecognition = "local".
 	VoiceProfiles         bool    `toml:"voice_profiles"`
 	VoiceProfileThreshold float64 `toml:"voice_profile_threshold"`
 	VoiceProfileMargin    float64 `toml:"voice_profile_margin"`
@@ -553,6 +564,35 @@ func Save(cfg *Config, path string) error {
 	}
 
 	return nil
+}
+
+// LocalVoiceEngine is the built-in voice recognition engine's name (see
+// MeetingConfig.VoiceRecognition).
+const LocalVoiceEngine = "local"
+
+// VoiceEngine is the voice recognition engine the settings pick: "" for
+// none, else VoiceRecognition, where the older voice_profiles = true
+// stands for "local" when voice_recognition isn't set.
+func (m MeetingConfig) VoiceEngine() string {
+	switch m.VoiceRecognition {
+	case "none":
+		return ""
+	case "":
+		if m.VoiceProfiles {
+			return LocalVoiceEngine
+		}
+		return ""
+	}
+	return m.VoiceRecognition
+}
+
+// SetVoiceEngine picks a voice recognition engine ("" for none), keeping
+// voice_profiles in step so a build that knows only that key agrees.
+func (m *MeetingConfig) SetVoiceEngine(name string) {
+	if name == "none" {
+		name = ""
+	}
+	m.VoiceRecognition, m.VoiceProfiles = name, name == LocalVoiceEngine
 }
 
 // MeetingLanguages lists the languages a meeting can be recorded in:

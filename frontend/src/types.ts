@@ -135,6 +135,11 @@ export interface Config {
     // (see docs/speaker-pipeline-design.md).
     DiarizeDuringMeeting: boolean;
     DiarizeRoomSplit: boolean;
+    // Voice recognition across meetings (see voiceid): "" or "none" off,
+    // "local" the built-in voice profiles, or a registered engine's name.
+    // VoiceProfiles is the older switch for "local"; the settings page
+    // sets both (see MeetingConfig.SetVoiceEngine).
+    VoiceRecognition: string;
     VoiceProfiles: boolean;
     RefineSpeakerCuts: boolean;
     DiarizeStride: number;
@@ -300,7 +305,9 @@ export interface UnknownVoice {
 }
 
 export interface VoicesView {
+  // A voice recognition engine is picked (engine: its name).
   enabled: boolean;
+  engine: string;
   profiles: VoiceProfile[];
   pairs: VoicePair[];
   unknown: UnknownVoice[];

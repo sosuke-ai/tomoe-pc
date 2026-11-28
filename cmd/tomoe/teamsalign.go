@@ -43,9 +43,9 @@ one imported before is replaced by importing again.
 Nothing changes without --apply. --apply renames only labels Tomoe named
 ("Person N" and "Person N (Name)"), as "Person N (Teams name)", backing up
 session.json first; "You" and names you gave are never changed. With voice
-profiles on ([meeting] voice_profiles), --apply also learns each
-Teams-named person's voice from the meeting's fingerprints, as for a lit
-tile: a profile names voices once heard in two meetings.
+recognition on ([meeting] voice_recognition = "local"), --apply also learns
+each Teams-named person's voice from the meeting's fingerprints, as for a
+lit tile: a profile names voices once heard in two meetings.
 
 --all reports every saved meeting with a Teams transcript (never saves).`,
 	Args: cobra.MaximumNArgs(2),
@@ -524,9 +524,9 @@ func importTeamsVTT(store *session.Store, sess *session.Session, path string, qu
 	return nil
 }
 
-// learnFromTeams teaches voice profiles from a session's Teams transcript
-// (and the meeting window's names), when profiles are on and the session
-// has its fingerprints.
+// learnFromTeams teaches voice recognition from a session's Teams
+// transcript (and the meeting window's names), when an engine is picked
+// and the session has its fingerprints.
 func learnFromTeams(sess *session.Session, quiet bool) {
 	cfg, err := config.Load(config.Path())
 	say := func(format string, a ...any) {
@@ -538,8 +538,8 @@ func learnFromTeams(sess *session.Session, quiet bool) {
 		say("Voice profiles: not learnt (%v)\n", err)
 		return
 	}
-	if !cfg.Meeting.VoiceProfiles {
-		say("Voice profiles are off ([meeting] voice_profiles), so no voices were learnt.\n")
+	if cfg.Meeting.VoiceEngine() == "" {
+		say("Voice recognition is off ([meeting] voice_recognition), so no voices were learnt.\n")
 		return
 	}
 	dir := filepath.Join(config.SessionDir(), sess.ID)

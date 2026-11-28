@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -15,12 +16,14 @@ import (
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 	"github.com/sosuke-ai/tomoe-pc/internal/videohint"
 	"github.com/sosuke-ai/tomoe-pc/internal/voices"
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
-// voicesCmd manages voice profiles (config.MeetingConfig.VoiceProfiles).
+// voicesCmd manages voice recognition across meetings (the engine
+// config.MeetingConfig.VoiceEngine picks; off by default).
 var voicesCmd = &cobra.Command{
 	Use:   "voices",
-	Short: "Voice profiles: learn them from saved meetings, list them",
+	Short: "Voice recognition across meetings: learn voices from saved meetings, list them",
 }
 
 var voicesLearnCmd = &cobra.Command{
@@ -29,13 +32,14 @@ var voicesLearnCmd = &cobra.Command{
 	Long: `Learns each person's voice from saved meetings: the fingerprints heard
 while their own tile was lit, and the speakers you named. Learning a meeting
 again replaces what it taught before. Meetings need their fingerprints
-(diarization.gob, saved when diarizing during the meeting).`,
+(diarization.gob, saved when diarizing during the meeting). Needs voice
+recognition on ([meeting] voice_recognition = "local").`,
 	RunE: runVoicesLearn,
 }
 
 var voicesListCmd = &cobra.Command{
 	Use:   "list",
-	Short: "List voice profiles, and pairs that may be one person",
+	Short: "List the people voice recognition knows, and pairs that may be one person",
 	RunE:  runVoicesList,
 }
 
@@ -49,6 +53,9 @@ func runVoicesLearn(cmd *cobra.Command, args []string) error {
 	cfg, err := config.Load(config.Path())
 	if err != nil {
 		return err
+	}
+	if cfg.Meeting.VoiceEngine() == "" {
+		return fmt.Errorf("%w: set voice_recognition = 'local' to learn voices", diarize.ErrVoiceRecognitionOff)
 	}
 	var since time.Time
 	if s, _ := cmd.Flags().GetString("since"); s != "" {
@@ -124,21 +131,46 @@ func runVoicesList(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return err
 	}
+	engine, err := diarize.VoiceEngine(cfg.Meeting)
+	if err != nil {
+		return err
+	}
+	if engine == nil {
+		fmt.Println("Voice recognition is off ([meeting] voice_recognition): no voices are kept.")
+		return nil
+	}
+	dir, ok := engine.(voiceid.Directory)
+	if !ok {
+		fmt.Printf("The %q voice recognition engine doesn't list the people it knows.\n", cfg.Meeting.VoiceEngine())
+		return nil
+	}
+	local, _ := engine.(*voices.Engine)
+	ctx := context.Background()
 	for _, m := range models.SpeakerModels {
-		if _, err := os.Stat(voices.Path(config.DataDir(), m.ID)); err != nil {
-			continue
+		if local != nil {
+			if _, err := os.Stat(voices.Path(config.DataDir(), m.ID)); err != nil {
+				continue
+			}
 		}
-		vs, err := diarize.VoiceStore(cfg.Meeting, m.ID)
+		people, err := dir.People(ctx, m.ID)
 		if err != nil {
 			return err
 		}
-		profiles := vs.Profiles()
-		fmt.Printf("%s: %d profiles\n", m.Name, len(profiles))
+		if len(people) == 0 && local == nil {
+			continue
+		}
+		fmt.Printf("%s: %d profiles\n", m.Name, len(people))
 		byID := map[string]string{}
-		for _, p := range profiles {
+		for _, p := range people {
 			byID[p.ID] = p.Name
-			v := p.Voice()
-			fmt.Printf("  %-30s %3d meetings %5d fingerprints, last heard %s\n", p.Name, len(p.Meetings), v.N, p.LastHeard().Local().Format("2006-01-02"))
+			fmt.Printf("  %-30s %3d meetings %5d fingerprints, last heard %s\n", p.Name, p.Meetings, p.Fingerprints, p.LastHeard.Local().Format("2006-01-02"))
+		}
+		if local == nil {
+			continue
+		}
+		vs, err := local.Store(m.ID)
+		if err != nil {
+			return err
 		}
 		pairs := vs.LookAlike(lookAlike)
 		sort.SliceStable(pairs, func(i, j int) bool { return pairs[i].Similarity > pairs[j].Similarity })

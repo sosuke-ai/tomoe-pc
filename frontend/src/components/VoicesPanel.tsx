@@ -7,7 +7,8 @@ import { NamedByVoice, TileRef, VoiceDoubt, UnknownVoice, VoiceClip, VoicePair, 
 // 0.68 or more.
 const AGREE_FLAG = 0.6;
 
-// VoicesPanel manages the voice profiles (see backend.App.Voices): voices
+// VoicesPanel manages voice recognition's voice profiles (see
+// backend.App.Voices; off unless an engine is picked): voices
 // from recent meetings nobody has named ("Who's this?"), profiles that
 // may be one person ("Same person?"), and every person Tomoe knows by
 // voice, to play, rename or forget.
@@ -105,7 +106,7 @@ export default function VoicesPanel({ onSettings }: { onSettings: () => void }) 
         <h2>Voices</h2>
         <button
           className="btn btn-secondary btn-sm"
-          disabled={busy !== null}
+          disabled={busy !== null || !view?.enabled}
           onClick={() => act('learn', async () => {
             const n = await window.go.backend.App.LearnVoicesFromSavedSessions();
             return n;
@@ -120,7 +121,7 @@ export default function VoicesPanel({ onSettings }: { onSettings: () => void }) 
         {note && <p className="tool-result">{note}</p>}
         {view && !view.enabled && (
           <p className="tools-summary tools-summary-warn">
-            Voice profiles are off: meetings don't teach them and speakers aren't named from them.{' '}
+            Voice recognition is off: no voices are kept, meetings teach nothing and speakers are named only from the meeting itself.{' '}
             <button className="btn btn-secondary btn-sm" onClick={onSettings}>Settings</button>
           </p>
         )}
@@ -134,7 +135,7 @@ export default function VoicesPanel({ onSettings }: { onSettings: () => void }) 
                 ? "Speakers in the last two weeks that a profile named, not the meeting window or you. Play them and say if they're right: either answer teaches the profile. If the clip is too poor to tell, say so and it's dropped."
                 : view.enabled
                   ? 'None yet. Meetings recorded from now on list here any speaker a profile named, to check.'
-                  : 'Voice profiles are off, so meetings name nobody by voice.'}
+                  : 'Voice recognition is off, so meetings name nobody by voice.'}
             </p>
             {view.namedByVoice.map(n => {
               const key = `n/${n.session}/${n.label}`;

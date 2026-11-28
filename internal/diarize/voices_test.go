@@ -32,7 +32,7 @@ func TestSpeakersNamedFromVoiceProfiles(t *testing.T) {
 		{Name: "Wayde Tyrrel", Voice: voiceAlong(1, 20)},
 		{Name: "Bodil Ekdahl", Voice: voiceAlong(2, 20)},
 	})
-	d := &SessionDiarizer{lock: &sync.Mutex{}, opts: SessionOptions{Voices: store}, renames: map[int]string{}}
+	d := &SessionDiarizer{lock: &sync.Mutex{}, opts: SessionOptions{Voices: voices.EngineOver("m", store)}, renames: map[int]string{}, model: "m"}
 	d.timeline = &Timeline{
 		Turns: []session.DiarizeSegment{
 			{Start: 0, End: 10, Speaker: 0},  // the room's tile was lit

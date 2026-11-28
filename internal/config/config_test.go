@@ -547,3 +547,60 @@ func TestLiveFeedOffUnlessSet(t *testing.T) {
 		t.Error("LiveFeed didn't survive Save and Load")
 	}
 }
+
+func TestVoiceRecognitionOffByDefaultAndVoiceProfilesMeansLocal(t *testing.T) {
+	if got := DefaultConfig().Meeting.VoiceEngine(); got != "" {
+		t.Errorf("default voice recognition engine = %q, want none", got)
+	}
+	dir := t.TempDir()
+	for _, c := range []struct {
+		toml, want string
+	}{
+		{"[meeting]\n", ""},
+		{"[meeting]\nvoice_profiles = true\n", LocalVoiceEngine}, // a config from before voice_recognition
+		{"[meeting]\nvoice_profiles = false\n", ""},
+		{"[meeting]\nvoice_recognition = 'local'\n", LocalVoiceEngine},
+		{"[meeting]\nvoice_recognition = 'acme'\nvoice_profiles = true\n", "acme"},
+		{"[meeting]\nvoice_recognition = 'none'\nvoice_profiles = true\n", ""},
+		{"[meeting]\nvoice_recognition = ''\nvoice_profiles = true\n", LocalVoiceEngine},
+	} {
+		path := filepath.Join(dir, "config.toml")
+		if err := os.WriteFile(path, []byte(c.toml), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		cfg, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := cfg.Meeting.VoiceEngine(); got != c.want {
+			t.Errorf("%q: engine %q, want %q", c.toml, got, c.want)
+		}
+	}
+}
+
+func TestSetVoiceEngineKeepsVoiceProfilesInStep(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "config.toml")
+	for _, name := range []string{LocalVoiceEngine, "", "acme", "none"} {
+		cfg := DefaultConfig()
+		cfg.Meeting.VoiceProfiles = true
+		cfg.Meeting.SetVoiceEngine(name)
+		if err := Save(cfg, path); err != nil {
+			t.Fatal(err)
+		}
+		back, err := Load(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := name
+		if name == "none" {
+			want = ""
+		}
+		if got := back.Meeting.VoiceEngine(); got != want {
+			t.Errorf("SetVoiceEngine(%q) saved and loaded: %q", name, got)
+		}
+		if back.Meeting.VoiceProfiles != (want == LocalVoiceEngine) {
+			t.Errorf("SetVoiceEngine(%q): voice_profiles = %v, so an older build would disagree", name, back.Meeting.VoiceProfiles)
+		}
+	}
+}
