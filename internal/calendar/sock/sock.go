@@ -50,6 +50,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -117,7 +118,7 @@ func New(cfg config.ParticipantResolverConfig) (*Resolver, error) {
 	} else {
 		base := strings.TrimRight(cfg.URL, "/")
 		if !strings.HasPrefix(base, "http://") && !strings.HasPrefix(base, "https://") {
-			return nil, fmt.Errorf("sock: url must start with http:// or https://, got %q", cfg.URL)
+			return nil, errors.New("sock: url must start with http:// or https://") // the URL may hold a secret: not quoted
 		}
 		transport = http.DefaultTransport
 		requestURL = base + path
@@ -161,7 +162,7 @@ func (r *Resolver) ResolveParticipants(ctx context.Context, ev *calendar.Event) 
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, r.requestURL, bytes.NewReader(body))
 	if err != nil {
-		return fmt.Errorf("sock: build request: %w", err)
+		return fmt.Errorf("sock: build request: %w", withoutURL(err))
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json")
@@ -171,7 +172,7 @@ func (r *Resolver) ResolveParticipants(ctx context.Context, ev *calendar.Event) 
 
 	resp, err := r.client.Do(req)
 	if err != nil {
-		return fmt.Errorf("sock: POST: %w", err)
+		return fmt.Errorf("sock: POST: %w", withoutURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -203,3 +204,14 @@ func (r *Resolver) ResolveParticipants(ctx context.Context, ev *calendar.Event) 
 
 // Compile-time interface satisfaction.
 var _ calendar.ParticipantResolver = (*Resolver)(nil)
+
+// withoutURL is err without the resolver's URL, which net/http puts in its
+// errors: the URL may hold a secret (fetched with $(command)), and errors
+// go to the log.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
+}

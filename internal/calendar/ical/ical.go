@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -74,11 +75,11 @@ func (p *Provider) Name() string { return p.name }
 func (p *Provider) ListEvents(ctx context.Context, from, to time.Time) ([]calendar.Event, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, p.url, nil)
 	if err != nil {
-		return nil, fmt.Errorf("ical %q: build request: %w", p.name, err)
+		return nil, fmt.Errorf("ical %q: build request: %w", p.name, withoutURL(err))
 	}
 	resp, err := p.client.Do(req)
 	if err != nil {
-		return nil, fmt.Errorf("ical %q: GET: %w", p.name, err)
+		return nil, fmt.Errorf("ical %q: GET: %w", p.name, withoutURL(err))
 	}
 	defer func() { _ = resp.Body.Close() }()
 
@@ -91,6 +92,17 @@ func (p *Provider) ListEvents(ctx context.Context, from, to time.Time) ([]calend
 	}
 	setMyResponse(events, p.myEmails)
 	return events, nil
+}
+
+// withoutURL is err without the feed's URL, which net/http puts in its
+// errors: an ICS feed's URL is a secret (often fetched with $(command)),
+// and errors go to the log.
+func withoutURL(err error) error {
+	var ue *url.Error
+	if errors.As(err, &ue) {
+		return ue.Err
+	}
+	return err
 }
 
 // setMyResponse fills each event's MyResponse from the ATTENDEE that is the

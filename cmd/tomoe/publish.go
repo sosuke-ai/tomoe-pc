@@ -119,6 +119,12 @@ func publishSessions(ctx context.Context, out, log io.Writer, ids []string, sinc
 	}
 
 	if dryRun {
+		for _, t := range targets {
+			if len(t.Settings) > 0 {
+				_, _ = fmt.Fprintln(log, "Settings are shown as written: the plug-in gets them with ${VAR} and $(command) expanded.")
+				break
+			}
+		}
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
 		enc.SetEscapeHTML(false) // for reading: "-->", not "--\u003e"

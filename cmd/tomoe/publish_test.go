@@ -282,3 +282,65 @@ func TestDryRunShowsSettingsAsWritten(t *testing.T) {
 		t.Errorf("the plug-in got %+v", reqs)
 	}
 }
+
+// TestNoFetchedSecretInOutput: `tomoe config` and the app's GetConfig
+// view show $(echo s3cret) in an ICS URL and in plug-in settings as
+// written, never the URL or setting it expands to; --dry-run notes that
+// the real request carries the expanded settings.
+func TestNoFetchedSecretInOutput(t *testing.T) {
+	older, _ := publishHome(t)
+	body := `[calendar]
+enabled = true
+
+[[calendar.ical]]
+name = "Personal"
+url = "https://example.com/$(echo s3cret).ics"
+
+[[calendar.plugin]]
+name = "work"
+settings = { token = "$(echo s3cret)" }
+
+[[publish]]
+name = "mark"
+command = ["` + fakePlugin(t, filepath.Join(t.TempDir(), "calls")) + `"]
+settings = { pat = "$(echo s3cret)" }
+`
+	if err := os.MkdirAll(filepath.Dir(config.Path()), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(config.Path(), []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	// What each value expands to; none may appear.
+	leaks := []string{"example.com/s3cret.ics", `"s3cret"`, `'s3cret'`, "= s3cret"}
+
+	var out bytes.Buffer
+	if err := printConfig(&out); err != nil {
+		t.Fatal(err)
+	}
+	cfg, err := config.Load(config.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown, _ := json.Marshal(cfg.AsWritten()) // what GetConfig hands the frontend
+	var dry, note bytes.Buffer
+	if err := publishSessions(context.Background(), &dry, &note, []string{older}, "", nil, true, false); err != nil {
+		t.Fatal(err)
+	}
+	for what, text := range map[string]string{"tomoe config": out.String(), "GetConfig": string(shown), "--dry-run": dry.String()} {
+		for _, leak := range leaks {
+			if strings.Contains(text, leak) {
+				t.Errorf("%s shows %s:\n%s", what, leak, text)
+			}
+		}
+		if !strings.Contains(text, "$(echo s3cret)") {
+			t.Errorf("%s lost the reference:\n%s", what, text)
+		}
+	}
+	if !strings.Contains(note.String(), "Settings are shown as written") {
+		t.Errorf("--dry-run doesn't say the real request is expanded: %q", note.String())
+	}
+	if cfg.Calendar.ICal[0].URL != "https://example.com/s3cret.ics" {
+		t.Errorf("the config in use = %q, want the expanded URL", cfg.Calendar.ICal[0].URL)
+	}
+}

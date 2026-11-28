@@ -101,6 +101,10 @@ refetch_on_miss = true                         # the default; see below
   they are handed to the plug-in, so secrets can stay out of the file. The
   expanded values are never kept in Tomoe's loaded settings or written back
   to `config.toml`.
+- **A fetched value is never shown.** The app's settings page, `tomoe
+  config`, `tomoe status`, `--dry-run` and the log show `${VAR}` and
+  `$(command)` as written. An error about an ICS feed or the resolver
+  leaves its URL out.
 - **If a `$(command)` fails** (or takes over 10 seconds), Tomoe still
   starts. That plug-in is left out until the next start, and the log and
   `tomoe status` name the setting that failed. The same goes for an ICS

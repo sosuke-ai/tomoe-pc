@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"runtime"
 	"time"
@@ -749,30 +750,37 @@ var configCmd = &cobra.Command{
 	Use:   "config",
 	Short: "Print current configuration",
 	RunE: func(cmd *cobra.Command, args []string) error {
-		cfgPath := config.Path()
-		if !config.Exists() {
-			fmt.Println("No config file found. Run 'tomoe init' to generate one.")
-			return nil
-		}
-
-		data, err := os.ReadFile(cfgPath)
-		if err != nil {
-			return fmt.Errorf("reading config: %w", err)
-		}
-
-		fmt.Print(string(data))
-		if cfg, err := config.Load(cfgPath); err == nil {
-			cfg.CheckSettings()
-			if len(cfg.Unresolved()) == 0 {
-				return nil
-			}
-			fmt.Println("\n# These values couldn't be expanded; what uses each is off:")
-			for _, line := range cfg.Unresolved().Lines() {
-				fmt.Printf("#   %s\n", line)
-			}
-		}
-		return nil
+		return printConfig(cmd.OutOrStdout())
 	},
+}
+
+// printConfig prints config.toml as written: ${VAR} and $(command) as the
+// file has them, never what they fetch. Then the ones that couldn't be
+// expanded, if any.
+func printConfig(w io.Writer) error {
+	cfgPath := config.Path()
+	if !config.Exists() {
+		_, err := fmt.Fprintln(w, "No config file found. Run 'tomoe init' to generate one.")
+		return err
+	}
+	data, err := os.ReadFile(cfgPath)
+	if err != nil {
+		return fmt.Errorf("reading config: %w", err)
+	}
+	_, _ = fmt.Fprint(w, string(data))
+	cfg, err := config.Load(cfgPath)
+	if err != nil {
+		return nil // the file is printed; what's wrong with it isn't this command's to say
+	}
+	cfg.CheckSettings()
+	if len(cfg.Unresolved()) == 0 {
+		return nil
+	}
+	_, _ = fmt.Fprintln(w, "\n# These values couldn't be expanded; what uses each is off:")
+	for _, line := range cfg.Unresolved().Lines() {
+		_, _ = fmt.Fprintf(w, "#   %s\n", line)
+	}
+	return nil
 }
 
 // displayServerName is the session type for status output: X11/Wayland

@@ -131,6 +131,9 @@ func TestDeleteSessionForgetsTheMatch(t *testing.T) {
 func TestGetConfigHidesSecrets(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := "[calendar]\nenabled = true\n\n[calendar.jev]\napi_key = \"$(echo czNjcmV0 | base64 -d)\"\n\n" +
+		"[calendar.participant_resolver]\nurl = \"http://127.0.0.1:9/r\"\nauth_header = \"Bearer $(echo czNjcmV0 | base64 -d)\"\n\n" +
+		"[[calendar.ical]]\nname = \"Personal\"\nurl = \"https://example.com/$(echo s3cret).ics\"\n\n" +
+		"[[calendar.plugin]]\nname = \"work\"\nsettings = { token = \"$(echo s3cret)\" }\n\n" +
 		"[[publish]]\nname = \"mark\"\nsettings = { pat = \"$(echo czNjcmV0 | base64 -d)\" }\n"
 	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
 		t.Fatal(err)
@@ -145,13 +148,18 @@ func TestGetConfigHidesSecrets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(data), "s3cret") {
-		t.Errorf("GetConfig hands the frontend a fetched secret:\n%s", data)
+	for _, leak := range []string{`"s3cret"`, "Bearer s3cret", "example.com/s3cret.ics"} {
+		if strings.Contains(string(data), leak) {
+			t.Errorf("GetConfig hands the frontend a fetched secret (%s):\n%s", leak, data)
+		}
 	}
 	if !strings.Contains(string(data), "$(echo czNjcmV0 | base64 -d)") {
 		t.Errorf("GetConfig lost the reference:\n%s", data)
 	}
-	if a.cfg.Calendar.Jev.APIKey != "s3cret" {
+	if !strings.Contains(string(data), "$(echo s3cret)") {
+		t.Errorf("GetConfig lost the ICS URL's reference:\n%s", data)
+	}
+	if a.cfg.Calendar.Jev.APIKey != "s3cret" || a.cfg.Calendar.ICal[0].URL != "https://example.com/s3cret.ics" {
 		t.Errorf("the app's own config = %q, want the fetched key", a.cfg.Calendar.Jev.APIKey)
 	}
 }

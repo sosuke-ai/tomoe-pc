@@ -336,3 +336,19 @@ func TestResolveOverMissingUnixSocket(t *testing.T) {
 		t.Error("expected connection error for missing socket")
 	}
 }
+
+// TestErrorsDontShowTheURL: the resolver's URL may hold a secret, and
+// errors go to the log.
+func TestErrorsDontShowTheURL(t *testing.T) {
+	if _, err := New(config.ParticipantResolverConfig{Enabled: true, URL: "ftp://example.com/s3cret"}); err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("New: %v", err)
+	}
+	r, err := New(config.ParticipantResolverConfig{Enabled: true, URL: "http://127.0.0.1:1/s3cret", TimeoutSeconds: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = r.ResolveParticipants(context.Background(), &calendar.Event{Title: "T"})
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("ResolveParticipants: %v", err)
+	}
+}

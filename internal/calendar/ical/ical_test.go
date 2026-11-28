@@ -262,3 +262,19 @@ func TestProviderMyResponseFromMyEmails(t *testing.T) {
 		t.Errorf("MyResponse = %q, want declined", events[0].MyResponse)
 	}
 }
+
+// TestErrorsDontShowTheURL: an ICS URL is a secret, and errors go to the log.
+func TestErrorsDontShowTheURL(t *testing.T) {
+	p, err := New("Personal", "http://127.0.0.1:1/s3cret-token.ics", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = p.ListEvents(t.Context(), time.Now(), time.Now().Add(time.Hour))
+	if err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("err = %v", err)
+	}
+	p, _ = New("Personal", "http://[::1]:namedport/s3cret-token.ics", nil)
+	if _, err = p.ListEvents(t.Context(), time.Now(), time.Now().Add(time.Hour)); err == nil || strings.Contains(err.Error(), "s3cret") {
+		t.Errorf("err = %v", err)
+	}
+}
