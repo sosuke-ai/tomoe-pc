@@ -663,6 +663,16 @@ var sessionRetranscribeCmd = &cobra.Command{
 		if err != nil {
 			cfg = config.DefaultConfig()
 		}
+		if cfg.Meeting.DiarizeDuringMeeting {
+			// As a meeting recorded today is: Tomoe's own diarizer, its
+			// fingerprints saved so the meeting can teach voice profiles
+			// and be rediarized later. diarize_during_meeting = false
+			// keeps the previous pass below.
+			done, err := retranscribeWithDiarizer(cfg, status, store, sess)
+			if done || err != nil {
+				return err
+			}
+		}
 		sm, smPath, _ := status.SpeakerModelFor(cfg.Meeting.SpeakerModel, sess.Language)
 		count, err := session.ReidentifyByDiarization(sess, session.DiarizeConfig{
 			SegmentationModelPath: status.SpeakerSegmentationPath,
