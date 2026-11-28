@@ -1,12 +1,14 @@
 package backend
 
 import (
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 )
 
@@ -41,6 +43,7 @@ func newTitleApp(t *testing.T, title string, titleSet bool, subject string) *App
 	base := t.TempDir()
 	app := NewApp()
 	app.store = session.NewStore(base)
+	app.cal = icalendar.NewService(icalendar.NewStore(t.TempDir()), io.Discard)
 	if err := app.store.Save(&session.Session{ID: "s1", Title: title, TitleSet: titleSet, Platform: "Teams"}); err != nil {
 		t.Fatal(err)
 	}

@@ -14,6 +14,7 @@ import (
 	"github.com/google/uuid"
 
 	"github.com/sosuke-ai/tomoe-pc/internal/audio"
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/diarize"
 	"github.com/sosuke-ai/tomoe-pc/internal/hotkey"
@@ -46,6 +47,8 @@ type Daemon struct {
 	// pass; nil if the English streaming model isn't downloaded, in
 	// which case sessions fall back to today's single-pass behavior.
 	streamingEngine transcribe.StreamingEngine
+	// cal links saved meetings to calendar events; nil leaves them unlinked.
+	cal *icalendar.Service
 
 	// Background save pipeline. Each meeting stop enqueues; one worker
 	// drains the queue serially so concurrent diarization can't corrupt
@@ -67,6 +70,7 @@ type MeetingOpts struct {
 	ModelStatus     *models.Status
 	Detector        *meeting.Detector
 	StreamingEngine transcribe.StreamingEngine
+	Calendar        *icalendar.Service // nil: no calendar matching
 }
 
 // New creates a Daemon with the given dependencies.
@@ -84,6 +88,7 @@ func New(cfg *config.Config, engines *transcribe.EngineSet, svc *platform.Servic
 		d.modelStatus = opts.ModelStatus
 		d.detector = opts.Detector
 		d.streamingEngine = opts.StreamingEngine
+		d.cal = opts.Calendar
 	}
 	return d
 }
@@ -269,6 +274,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 						fmt.Printf("Error auto-starting meeting: %v\n", err)
 						break
 					}
+					ms.windowTitle = evt.WindowTitle
 					meetState = ms
 					d.tray.SetMeetingRecording()
 					msg := fmt.Sprintf("%s meeting detected — recording started", platform)
@@ -381,6 +387,9 @@ type meetingState struct {
 	diar            *diarize.SessionDiarizer // nil unless diarizing during the meeting
 	done            chan struct{}
 	videoHintCancel context.CancelFunc
+	// windowTitle is the meeting window's title when the detector started
+	// the meeting (see meeting.MeetingEvent), for calendar matching.
+	windowTitle string
 }
 
 func (d *Daemon) startMeetingWithPlatform(ctx context.Context, platform string, lang string) (*meetingState, error) {
@@ -740,6 +749,11 @@ func (d *Daemon) saveMeetingAsync(ms *meetingState) {
 		fmt.Printf("Error saving session: %v\n", err)
 	}
 
+	// Match the meeting to a calendar event while it is diarized. The
+	// match goes to the local cache, never session.json; a failing or slow
+	// calendar source never fails the save.
+	calendarMatched := d.cal.MatchLater(context.Background(), ms.session, ms.windowTitle)
+
 	// Diarized during the meeting: its final labels replace the
 	// post-meeting pass (which still runs if that failed).
 	if ms.diar != nil {
@@ -748,7 +762,8 @@ func (d *Daemon) saveMeetingAsync(ms *meetingState) {
 			if err := d.store.Save(ms.session); err != nil {
 				fmt.Printf("Error saving session: %v\n", err)
 			}
-			msg := fmt.Sprintf("Meeting saved — %s", ms.session.Title)
+			calendarMatched()
+			msg := fmt.Sprintf("Meeting saved — %s", d.shownTitle(ms.session))
 			_ = d.svc.Notifier.Send("Tomoe", msg)
 			fmt.Println(msg)
 			return
@@ -768,9 +783,16 @@ func (d *Daemon) saveMeetingAsync(ms *meetingState) {
 		}
 	}
 
-	msg := fmt.Sprintf("Meeting saved — %s", ms.session.Title)
+	calendarMatched()
+	msg := fmt.Sprintf("Meeting saved — %s", d.shownTitle(ms.session))
 	_ = d.svc.Notifier.Send("Tomoe", msg)
 	fmt.Println(msg)
+}
+
+// shownTitle is the title sess goes by (see icalendar.SessionTitle).
+func (d *Daemon) shownTitle(sess *session.Session) string {
+	title, _ := icalendar.SessionTitle(sess, d.store, d.cal.Matches())
+	return title
 }
 
 func formatTimestamp(seconds float64) string {

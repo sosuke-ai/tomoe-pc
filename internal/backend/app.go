@@ -3,6 +3,7 @@ package backend
 import (
 	"context"
 	"fmt"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strconv"
@@ -12,12 +13,10 @@ import (
 	"github.com/google/uuid"
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
-	"github.com/sosuke-ai/tomoe-pc/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/appinit"
 	"github.com/sosuke-ai/tomoe-pc/internal/audio"
 	"github.com/sosuke-ai/tomoe-pc/internal/audiosources"
 	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
-	"github.com/sosuke-ai/tomoe-pc/internal/calendar/sock"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/diarize"
 	"github.com/sosuke-ai/tomoe-pc/internal/gpu"
@@ -64,16 +63,11 @@ type App struct {
 	// dictRelease ends the current dictation's engine lease.
 	dictRelease func()
 
-	// Calendar enrichment. calendar is the pluggable Enricher — nil disables
-	// enrichment entirely. calendarResolver is an optional post-match hook
-	// that can enrich the participant list on a matched event (e.g. overlay
-	// canonical identity from a directory); nil means "keep whatever the
-	// enricher produced". calendarStore is the ephemeral per-session cache
-	// under $XDG_STATE_HOME/tomoe/calendar. All are populated in Startup
-	// unless an external embedder called SetCalendar / SetCalendarParticipantResolver first.
-	calendar         calendar.Enricher
-	calendarResolver calendar.ParticipantResolver
-	calendarStore    *icalendar.Store
+	// cal links saved meetings to calendar events (see
+	// icalendar.Service). Made in NewApp, so an embedder's SetCalendar
+	// before Startup is kept; setupEngines configures the rest from
+	// config.toml.
+	cal *icalendar.Service
 
 	mu              sync.Mutex
 	recording       bool // meeting recording in progress
@@ -164,33 +158,8 @@ func NewApp() *App {
 		trayDictCh: make(chan string, 1),
 		trayMeetCh: make(chan string, 1),
 		saveQueue:  make(chan *saveRequest, saveQueueDepth),
+		cal:        icalendar.NewService(icalendar.DefaultStore(), os.Stdout),
 	}
-}
-
-// SetCalendar installs a calendar.Enricher for post-save enrichment. External
-// projects that embed Tomoe call this before Startup to plug in their own
-// resolver — e.g. a directory service or scheduling system in addition to (or
-// in place of) the built-in ICS provider. When called after Startup, the new
-// enricher takes effect on the next persistSession call.
-//
-// Passing nil disables calendar enrichment entirely.
-func (a *App) SetCalendar(e calendar.Enricher) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.calendar = e
-}
-
-// SetCalendarParticipantResolver installs an optional post-match hook that
-// enriches the participant list on a matched event before it is cached and
-// surfaced to the frontend. See calendar.ParticipantResolver for the
-// contract.
-//
-// The resolver runs regardless of which Enricher produced the match; it is
-// composable with SetCalendar. Passing nil removes the hook.
-func (a *App) SetCalendarParticipantResolver(r calendar.ParticipantResolver) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.calendarResolver = r
 }
 
 // InitProgressEvent is "init:progress"'s payload: download progress for
@@ -317,29 +286,9 @@ func (a *App) setupEngines(ctx context.Context, cfg *config.Config, status *mode
 	a.detector = detector
 	a.mu.Unlock()
 
-	// Calendar enrichment. Always construct the local cache store so
-	// existing cached matches can be surfaced. Only build the built-in
-	// enricher when calendar is enabled AND no external embedder has
-	// already installed one via SetCalendar.
-	a.calendarStore = icalendar.NewStore(icalendar.DefaultStoreDir())
-	if a.calendar == nil && cfg.Calendar.Enabled {
-		enricher, err := buildCalendarEnricher(cfg.Calendar)
-		if err != nil {
-			fmt.Printf("Warning: calendar enrichment disabled: %v\n", err)
-		} else {
-			a.calendar = enricher
-		}
-	}
-	// Optional out-of-process participant resolver. Same "external
-	// embedder wins" precedence as the Enricher.
-	if a.calendarResolver == nil && cfg.Calendar.Enabled {
-		resolver, err := sock.New(cfg.Calendar.ParticipantResolver)
-		if err != nil {
-			fmt.Printf("Warning: participant resolver disabled: %v\n", err)
-		} else if resolver != nil {
-			a.calendarResolver = resolver
-		}
-	}
+	// Calendar enrichment: the built-in enricher over config.toml's
+	// sources, unless an embedder set its own (see SetCalendar).
+	a.cal.Configure(cfg.Calendar)
 
 	// Start system tray (after engines are loaded so language menus are correct)
 	StartTrayAsync(a)
@@ -962,10 +911,11 @@ func (a *App) persistSession(req *saveRequest) {
 		fmt.Printf("Error saving session: %v\n", err)
 	}
 
-	// Calendar enrichment — writes to the ephemeral local cache; never
-	// touches session.json. Failure is logged and swallowed. Before
-	// diarization, so both ways of finishing the save below have it.
-	a.runCalendarEnrichment(sess, req.windowTitle)
+	// Match the meeting to a calendar event while it is diarized. The
+	// match goes to the local cache, never session.json; a failing or
+	// slow calendar source only delays the "saved" below, never the
+	// save itself.
+	calendarMatched := a.cal.MatchLater(a.ctx, sess, req.windowTitle)
 
 	// Refinement: neural diarization in an isolated subprocess (sibling
 	// `tomoe` binary) so sherpa-onnx Process() crashes never reach the
@@ -979,6 +929,7 @@ func (a *App) persistSession(req *saveRequest) {
 		if err := a.store.Save(sess); err != nil {
 			fmt.Printf("Error saving session: %v\n", err)
 		}
+		calendarMatched()
 		wailsRuntime.EventsEmit(a.ctx, "session:saved", sess.ID)
 		a.feedSession(livefeed.StateSaved, sess)
 		a.refineCutsLater(sess.ID)
@@ -994,6 +945,7 @@ func (a *App) persistSession(req *saveRequest) {
 		}
 	}
 
+	calendarMatched()
 	wailsRuntime.EventsEmit(a.ctx, "session:saved", sess.ID)
 	a.feedSession(livefeed.StateSaved, sess)
 }
@@ -1007,9 +959,6 @@ func (a *App) GetSessionList() ([]*sessionWithCalendar, error) {
 		return nil, nil
 	}
 	sessions, err := a.store.List()
-	for _, sess := range sessions {
-		a.showCalendarTitle(sess)
-	}
 	return a.withCalendarSlice(sessions), err
 }
 
@@ -1024,7 +973,6 @@ func (a *App) LoadSession(id string) (*sessionWithCalendar, error) {
 	if err != nil {
 		return nil, err
 	}
-	a.showCalendarTitle(sess)
 	return a.withCalendar(sess), nil
 }
 
@@ -1035,7 +983,7 @@ func (a *App) ExportSession(id, format string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	a.showCalendarTitle(sess)
+	a.showTitle(sess)
 
 	var buf []byte
 	w := &bytesWriter{buf: &buf}
@@ -1070,11 +1018,10 @@ func (a *App) UpdateSession(id, title, platform string) error {
 	if err != nil {
 		return err
 	}
-	// The title shown may be the calendar event's (see showCalendarTitle);
-	// sent back unchanged (only the platform was edited), it isn't a
-	// rename.
+	// The title shown may be a calendar event's (see showTitle); sent
+	// back unchanged (only the platform was edited), it isn't a rename.
 	shown := *sess
-	a.showCalendarTitle(&shown)
+	a.showTitle(&shown)
 	if title != "" && title != shown.Title {
 		sess.Title = title
 		sess.TitleSet = true
@@ -1088,7 +1035,11 @@ func (a *App) UpdateSession(id, title, platform string) error {
 // DeleteSession deletes a session by ID.
 func (a *App) DeleteSession(id string) error {
 	a.fixSignals()
-	return a.store.Delete(id)
+	if err := a.store.Delete(id); err != nil {
+		return err
+	}
+	a.cal.Forget(id)
+	return nil
 }
 
 // GetConfig returns the current configuration.
@@ -1212,20 +1163,8 @@ func (a *App) RetranscribeSession(id, lang string) error {
 			return
 		}
 
-		// Refresh the calendar cache entry when it is missing or has no
-		// matched event. Skips when a prior enrichment already succeeded
-		// so a re-transcribe cannot unlink a match the user may have
-		// relied on.
-		if a.calendarStore != nil {
-			existing, _ := a.calendarStore.Load(id)
-			if existing == nil || existing.CalendarEvent == nil {
-				windowTitle := ""
-				if existing != nil {
-					windowTitle = existing.WindowTitle
-				}
-				a.runCalendarEnrichment(sess, windowTitle)
-			}
-		}
+		// The new text may settle a calendar match the old one couldn't.
+		a.cal.Rematch(a.ctx, sess)
 
 		fmt.Printf("Re-transcribed session %s in %s\n", id, lang)
 		wailsRuntime.EventsEmit(a.ctx, "session:retranscribed", id)

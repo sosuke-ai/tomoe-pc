@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 )
@@ -46,11 +47,7 @@ func exportSession(w io.Writer, id, format string) error {
 	if err != nil {
 		return err
 	}
-	if !sess.TitleSet {
-		if subject := store.CalendarSubject(sess.ID); subject != "" {
-			sess.Title = subject
-		}
-	}
+	sess.Title, _ = icalendar.SessionTitle(sess, store, icalendar.DefaultStore())
 	switch strings.ToLower(format) {
 	case "markdown", "md":
 		return session.ExportMarkdown(sess, w)

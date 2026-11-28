@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 	"github.com/sosuke-ai/tomoe-pc/publish"
@@ -83,6 +84,9 @@ type Runner struct {
 	Receipts    *Receipts
 	// YourName names the user's own lines ([output] your_name).
 	YourName string
+	// Matches is Tomoe's own calendar match cache
+	// (icalendar.DefaultStore()); nil leaves it out.
+	Matches *icalendar.Store
 }
 
 // Result is how one push of one session to one target went.
@@ -161,7 +165,7 @@ func (r *Runner) load(id string) (publish.Transcript, error) {
 	if err != nil {
 		return publish.Transcript{}, err
 	}
-	return FromSession(store, filepath.Join(r.SessionsDir, sess.ID), sess, r.YourName), nil
+	return FromSession(store, r.Matches, filepath.Join(r.SessionsDir, sess.ID), sess, r.YourName), nil
 }
 
 // Request is what publishing session id to t would hand a "command"
@@ -373,7 +377,7 @@ func Auto(ctx context.Context, sessionID string, log io.Writer) {
 		_, _ = fmt.Fprintf(log, "publish: not sending session %s: %v\n", sessionID, err)
 		return
 	}
-	r := &Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: NewReceipts(DefaultReceiptDir()), YourName: cfg.Output.YourName}
+	r := &Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: NewReceipts(DefaultReceiptDir()), YourName: cfg.Output.YourName, Matches: icalendar.DefaultStore()}
 	results, err := r.Publish(ctx, sessionID, targets, false) // once: never again by itself
 	if err != nil {
 		_, _ = fmt.Fprintf(log, "publish: not sending session %s: %v\n", sessionID, err)

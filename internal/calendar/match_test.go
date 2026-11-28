@@ -121,25 +121,6 @@ func TestPickBestBelowThresholdReturnsNil(t *testing.T) {
 	}
 }
 
-func TestExtractMeetingURL(t *testing.T) {
-	tests := []struct {
-		title string
-		want  string
-	}{
-		{"Q3 review — Chrome — https://meet.google.com/abc-defg-hij", "https://meet.google.com/abc-defg-hij"},
-		{"Zoom Meeting https://us02web.zoom.us/j/1234567890", "https://us02web.zoom.us/j/1234567890"},
-		{"https://teams.microsoft.com/l/meetup-join/19%3ameeting_XYZ", "https://teams.microsoft.com/l/meetup-join/19%3ameeting_XYZ"},
-		{"", ""},
-		{"plain title with no URL", ""},
-	}
-	for _, tt := range tests {
-		got := ExtractMeetingURL(tt.title)
-		if got != tt.want {
-			t.Errorf("ExtractMeetingURL(%q) = %q, want %q", tt.title, got, tt.want)
-		}
-	}
-}
-
 func TestCandidateWindowUnbounded(t *testing.T) {
 	start := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
 	from, to := candidateWindow(start, 15*time.Minute, false)

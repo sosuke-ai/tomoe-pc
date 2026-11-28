@@ -15,6 +15,7 @@ import (
 
 	"github.com/spf13/cobra"
 
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	ipublish "github.com/sosuke-ai/tomoe-pc/internal/publish"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
@@ -84,6 +85,7 @@ func publishRunner(log io.Writer) (*ipublish.Runner, error) {
 		SessionsDir: config.SessionDir(),
 		Receipts:    ipublish.NewReceipts(ipublish.DefaultReceiptDir()),
 		YourName:    cfg.Output.YourName,
+		Matches:     icalendar.DefaultStore(),
 	}, nil
 }
 

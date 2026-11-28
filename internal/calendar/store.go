@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/sosuke-ai/tomoe-pc/calendar"
@@ -45,8 +46,8 @@ func (s *Store) Dir() string { return s.dir }
 // entry exists. Returns an error only for unexpected I/O or JSON failures —
 // a missing file is not an error.
 func (s *Store) Load(sessionID string) (*CachedMatch, error) {
-	if sessionID == "" {
-		return nil, errors.New("calendar store: empty session id")
+	if err := checkID(sessionID); err != nil {
+		return nil, err
 	}
 	path := s.pathFor(sessionID)
 	data, err := os.ReadFile(path)
@@ -69,12 +70,14 @@ func (s *Store) Save(m *CachedMatch) error {
 	if m == nil {
 		return errors.New("calendar store: nil match")
 	}
-	if m.SessionID == "" {
-		return errors.New("calendar store: empty session id")
+	if err := checkID(m.SessionID); err != nil {
+		return err
 	}
-	if err := os.MkdirAll(s.dir, 0o755); err != nil {
+	// Private: a match names the meeting's attendees and their addresses.
+	if err := os.MkdirAll(s.dir, 0o700); err != nil {
 		return fmt.Errorf("calendar store: mkdir %s: %w", s.dir, err)
 	}
+	_ = os.Chmod(s.dir, 0o700) // made by an older Tomoe with 0755
 	data, err := json.MarshalIndent(m, "", "  ")
 	if err != nil {
 		return fmt.Errorf("calendar store: marshal: %w", err)
@@ -96,6 +99,9 @@ func (s *Store) Save(m *CachedMatch) error {
 	if err := tmp.Close(); err != nil {
 		return fmt.Errorf("calendar store: close temp: %w", err)
 	}
+	if err := os.Chmod(tmpPath, 0o600); err != nil {
+		return fmt.Errorf("calendar store: chmod temp: %w", err)
+	}
 	if err := os.Rename(tmpPath, final); err != nil {
 		return fmt.Errorf("calendar store: rename %s → %s: %w", tmpPath, final, err)
 	}
@@ -105,8 +111,8 @@ func (s *Store) Save(m *CachedMatch) error {
 // Delete removes the cache entry for sessionID. Missing entries are not an
 // error — Delete is idempotent.
 func (s *Store) Delete(sessionID string) error {
-	if sessionID == "" {
-		return errors.New("calendar store: empty session id")
+	if err := checkID(sessionID); err != nil {
+		return err
 	}
 	err := os.Remove(s.pathFor(sessionID))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -117,6 +123,17 @@ func (s *Store) Delete(sessionID string) error {
 
 func (s *Store) pathFor(sessionID string) string {
 	return filepath.Join(s.dir, sessionID+".json")
+}
+
+// checkID refuses a session id that isn't a single file name.
+func checkID(sessionID string) error {
+	if sessionID == "" {
+		return errors.New("calendar store: empty session id")
+	}
+	if sessionID != filepath.Base(sessionID) || strings.HasPrefix(sessionID, ".") {
+		return fmt.Errorf("calendar store: bad session id %q", sessionID)
+	}
+	return nil
 }
 
 // DefaultStoreDir returns the standard cache location under
@@ -132,3 +149,6 @@ func DefaultStoreDir() string {
 	}
 	return filepath.Join(dir, "tomoe", "calendar")
 }
+
+// DefaultStore is the Store at DefaultStoreDir.
+func DefaultStore() *Store { return NewStore(DefaultStoreDir()) }

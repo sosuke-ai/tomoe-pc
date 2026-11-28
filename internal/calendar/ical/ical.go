@@ -22,7 +22,7 @@ import (
 	ics "github.com/arran4/golang-ical"
 
 	"github.com/sosuke-ai/tomoe-pc/calendar"
-	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
+	"github.com/sosuke-ai/tomoe-pc/internal/calendar/joinurl"
 )
 
 // defaultHTTPTimeout bounds the whole ICS fetch. Publisher CDNs are usually
@@ -124,7 +124,7 @@ func convertEvent(providerName string, evt *ics.VEvent, start, end time.Time) ca
 	description := propValue(evt, ics.ComponentPropertyDescription)
 	location := propValue(evt, ics.ComponentPropertyLocation)
 
-	e.MeetingURL = icalendar.ExtractMeetingURL(location + " " + description)
+	e.MeetingURL = joinurl.Find(location + " " + description)
 	if e.MeetingURL == "" {
 		// Fall back to LOCATION if it looks like a URL even without a
 		// recognized platform host.
@@ -211,7 +211,3 @@ func isURL(s string) bool {
 	s = strings.TrimSpace(s)
 	return strings.HasPrefix(s, "http://") || strings.HasPrefix(s, "https://")
 }
-
-// Compile-time assertion that Provider satisfies the internal Provider
-// interface.
-var _ icalendar.Provider = (*Provider)(nil)

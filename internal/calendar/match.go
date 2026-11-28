@@ -1,7 +1,6 @@
 package calendar
 
 import (
-	"regexp"
 	"strings"
 	"time"
 
@@ -144,25 +143,4 @@ func candidateWindow(sessionStart time.Time, startWindow time.Duration, endBound
 		to = sessionStart.Add(24 * time.Hour) // effectively unbounded for one session
 	}
 	return from, to
-}
-
-// meetingURLPatterns catches known join URLs in a window title. Extracted
-// from the WindowTitle populated by MeetingEvent (X11 only, for now).
-var meetingURLPatterns = []*regexp.Regexp{
-	regexp.MustCompile(`https?://meet\.google\.com/[a-zA-Z0-9\-]+`),
-	regexp.MustCompile(`https?://[a-zA-Z0-9\-]*\.?zoom\.us/j/[0-9]+(?:\?pwd=[^\s"<>]*)?`),
-	regexp.MustCompile(`https?://teams\.microsoft\.com/l/meetup-join/[^\s"<>]+`),
-	regexp.MustCompile(`https?://[a-zA-Z0-9\-]*\.?webex\.com/(?:meet|j)/[^\s"<>]+`),
-}
-
-// ExtractMeetingURL returns the first join URL found in title, or "" if
-// no pattern matches. Exported so the backend enrichment path can call it
-// during persistSession.
-func ExtractMeetingURL(title string) string {
-	for _, re := range meetingURLPatterns {
-		if m := re.FindString(title); m != "" {
-			return m
-		}
-	}
-	return ""
 }

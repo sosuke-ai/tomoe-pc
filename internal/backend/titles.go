@@ -53,16 +53,3 @@ func (a *App) titleFromWindow(sess *session.Session) {
 		sess.Title = t
 	}
 }
-
-// showCalendarTitle shows the subject of the calendar event the session
-// was matched to (its calendar.json, written by the companion app) as
-// its title, unless the user named the session. Only the copy handed to
-// the app changes: session.json is left as it is.
-func (a *App) showCalendarTitle(sess *session.Session) {
-	if sess == nil || sess.TitleSet || a.store == nil {
-		return
-	}
-	if subject := a.store.CalendarSubject(sess.ID); subject != "" {
-		sess.Title = subject
-	}
-}

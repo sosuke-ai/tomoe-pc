@@ -43,7 +43,7 @@ func (a *App) ListPublishers(sessionID string) ([]PublisherView, error) {
 	}
 	receipts := ipublish.NewReceipts(ipublish.DefaultReceiptDir())
 	digest := ""
-	r := &ipublish.Runner{SessionsDir: config.SessionDir(), Receipts: receipts, YourName: cfg.Output.YourName}
+	r := &ipublish.Runner{SessionsDir: config.SessionDir(), Receipts: receipts, YourName: cfg.Output.YourName, Matches: a.cal.Matches()}
 	if tr, err := r.Transcript(sessionID); err == nil {
 		digest = ipublish.Digest(tr)
 	}
@@ -91,7 +91,7 @@ func (a *App) PublishSession(sessionID, name string, replace bool) (string, erro
 	if err != nil {
 		return "", err
 	}
-	r := &ipublish.Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: ipublish.NewReceipts(ipublish.DefaultReceiptDir()), YourName: cfg.Output.YourName}
+	r := &ipublish.Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: ipublish.NewReceipts(ipublish.DefaultReceiptDir()), YourName: cfg.Output.YourName, Matches: a.cal.Matches()}
 	results, err := r.Publish(context.Background(), sessionID, targets, replace)
 	if err != nil {
 		return "", err

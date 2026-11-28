@@ -1,64 +1,32 @@
 package backend
 
 import (
-	"errors"
-	"fmt"
-	"time"
-
 	"github.com/sosuke-ai/tomoe-pc/calendar"
 	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
-	"github.com/sosuke-ai/tomoe-pc/internal/calendar/ical"
-	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 )
 
-// buildCalendarEnricher constructs the default calendar.Enricher from a
-// CalendarConfig. Called from Startup when calendar is enabled and no
-// external embedder installed an Enricher via SetCalendar.
+// SetCalendar installs a calendar.Enricher for post-save enrichment. External
+// projects that embed Tomoe call this before Startup to plug in their own
+// resolver — e.g. a directory service or scheduling system — in place of the
+// built-in one over config.toml's sources. When called after Startup, the new
+// enricher takes effect on the next save.
 //
-// v1: only the "ical" provider is wired. Other provider names in
-// cfg.Providers are logged and skipped, so the config can name providers
-// that will land in a later release without failing today's load.
-func buildCalendarEnricher(cfg config.CalendarConfig) (calendar.Enricher, error) {
-	if !cfg.Enabled {
-		return nil, errors.New("calendar disabled")
-	}
+// Passing nil disables calendar enrichment until Startup builds the
+// built-in one (before Startup) or for good (after it).
+func (a *App) SetCalendar(e calendar.Enricher) {
+	a.cal.SetEnricher(e)
+}
 
-	var providers []icalendar.Provider
-	for _, name := range cfg.Providers {
-		switch name {
-		case "ical":
-			for _, entry := range cfg.ICal {
-				p, err := ical.New(entry.Name, entry.URL, nil)
-				if err != nil {
-					return nil, fmt.Errorf("ical %q: %w", entry.Name, err)
-				}
-				providers = append(providers, p)
-			}
-		default:
-			// Deferred providers (google, outlook). Not an error to name
-			// them so config can be forward-compatible.
-			fmt.Printf("calendar: provider %q not yet implemented; skipping\n", name)
-		}
-	}
-
-	if len(providers) == 0 {
-		return nil, errors.New("no calendar providers configured (populate [[calendar.ical]])")
-	}
-
-	enricher, err := icalendar.NewDefaultEnricher(cfg, providers)
-	if err != nil {
-		return nil, err
-	}
-	if cfg.Jev.Enabled {
-		adj, err := icalendar.NewJevAdjudicator(cfg.Jev)
-		if err != nil {
-			fmt.Printf("Warning: jev adjudication disabled: %v\n", err)
-		} else if adj != nil {
-			enricher.SetJevAdjudicator(adj)
-		}
-	}
-	return enricher, nil
+// SetCalendarParticipantResolver installs an optional post-match hook that
+// enriches the participant list on a matched event before it is cached and
+// surfaced to the frontend. See calendar.ParticipantResolver for the
+// contract.
+//
+// The resolver runs regardless of which Enricher produced the match; it is
+// composable with SetCalendar. Passing nil removes the hook.
+func (a *App) SetCalendarParticipantResolver(r calendar.ParticipantResolver) {
+	a.cal.SetParticipantResolver(r)
 }
 
 // sessionWithCalendar embeds a session and adds the ephemeral calendar_event
@@ -70,27 +38,19 @@ type sessionWithCalendar struct {
 	CalendarEvent *calendar.Event `json:"calendar_event,omitempty"`
 }
 
-// withCalendar attaches the cached CalendarEvent (if any) to sess and returns
-// the wrapped value. Safe to call with a nil calendarStore — returns the
-// session with no CalendarEvent.
+// withCalendar is sess as the app shows it: titled by
+// icalendar.SessionTitle, with the calendar event Tomoe matched it to.
+// Only this copy changes; session.json is left as it is.
 func (a *App) withCalendar(sess *session.Session) *sessionWithCalendar {
 	out := &sessionWithCalendar{Session: sess}
-	if a.calendarStore == nil || sess == nil {
+	if sess == nil {
 		return out
 	}
-	m, err := a.calendarStore.Load(sess.ID)
-	if err != nil {
-		fmt.Printf("calendar cache: load %s: %v\n", sess.ID, err)
-		return out
-	}
-	if m != nil && m.CalendarEvent != nil {
-		out.CalendarEvent = m.CalendarEvent
-	}
+	sess.Title, out.CalendarEvent = icalendar.SessionTitle(sess, a.store, a.cal.Matches())
 	return out
 }
 
-// withCalendarSlice wraps a slice of sessions with their cached calendar
-// events.
+// withCalendarSlice is withCalendar for each of sessions.
 func (a *App) withCalendarSlice(sessions []*session.Session) []*sessionWithCalendar {
 	out := make([]*sessionWithCalendar, len(sessions))
 	for i, s := range sessions {
@@ -99,63 +59,10 @@ func (a *App) withCalendarSlice(sessions []*session.Session) []*sessionWithCalen
 	return out
 }
 
-// runCalendarEnrichment invokes the current enricher and writes the result to
-// the ephemeral cache. Never touches session.json. Non-fatal on all error
-// paths. Called from persistSession after diarize completes.
-func (a *App) runCalendarEnrichment(sess *session.Session, windowTitle string) {
-	if a.calendar == nil || a.calendarStore == nil || sess == nil {
-		return
+// showTitle gives sess the title the app shows it with (see
+// icalendar.SessionTitle). Only this copy changes.
+func (a *App) showTitle(sess *session.Session) {
+	if sess != nil {
+		sess.Title, _ = icalendar.SessionTitle(sess, a.store, a.cal.Matches())
 	}
-	url := icalendar.ExtractMeetingURL(windowTitle)
-	cached := &icalendar.CachedMatch{
-		SessionID:   sess.ID,
-		WindowTitle: windowTitle,
-		MeetingURL:  url,
-		UpdatedAt:   time.Now(),
-	}
-	in := calendar.MatchInput{
-		SessionID:   sess.ID,
-		StartTime:   sess.CreatedAt,
-		EndTime:     sess.EndedAt,
-		Platform:    sess.Platform,
-		MeetingURL:  url,
-		WindowTitle: windowTitle,
-		Transcript:  flattenTranscript(sess),
-	}
-	if ev, err := a.calendar.Enrich(a.ctx, in); err != nil {
-		fmt.Printf("Warning: calendar enrichment failed for %s: %v\n", sess.ID, err)
-	} else if ev != nil {
-		// Optional post-match participant enrichment. Errors are logged
-		// and swallowed — the event keeps whatever the enricher produced.
-		if a.calendarResolver != nil {
-			if rerr := a.calendarResolver.ResolveParticipants(a.ctx, ev); rerr != nil {
-				fmt.Printf("Warning: participant resolver failed for %s: %v\n", sess.ID, rerr)
-			}
-		}
-		cached.CalendarEvent = ev
-	}
-	if err := a.calendarStore.Save(cached); err != nil {
-		fmt.Printf("Warning: calendar cache save failed for %s: %v\n", sess.ID, err)
-	}
-}
-
-// flattenTranscript renders a session's segments as a single plain-text
-// string, in order, for adjudicators that decide on topic content.
-// Speakers are prefixed so an LLM sees the turn boundaries.
-func flattenTranscript(sess *session.Session) string {
-	if sess == nil || len(sess.Segments) == 0 {
-		return ""
-	}
-	var buf []byte
-	for i, seg := range sess.Segments {
-		if i > 0 {
-			buf = append(buf, '\n')
-		}
-		if seg.Speaker != "" {
-			buf = append(buf, seg.Speaker...)
-			buf = append(buf, ':', ' ')
-		}
-		buf = append(buf, seg.Text...)
-	}
-	return string(buf)
 }

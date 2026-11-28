@@ -13,6 +13,7 @@ import (
 
 	"github.com/sosuke-ai/tomoe-pc/internal/appinit"
 	"github.com/sosuke-ai/tomoe-pc/internal/audio"
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/daemon"
 	"github.com/sosuke-ai/tomoe-pc/internal/gpu"
@@ -126,6 +127,7 @@ func runStart(cmd *cobra.Command, args []string) error {
 	opts := &daemon.MeetingOpts{
 		ModelStatus: status,
 		Store:       session.NewStore(config.SessionDir()),
+		Calendar:    icalendar.New(cfg.Calendar, os.Stdout),
 	}
 
 	// Create meeting hotkey
@@ -663,14 +665,20 @@ var sessionRetranscribeCmd = &cobra.Command{
 		if err != nil {
 			cfg = config.DefaultConfig()
 		}
+		// The new text may settle a calendar match the old one couldn't.
+		rematch := func() { icalendar.New(cfg.Calendar, os.Stdout).Rematch(context.Background(), sess) }
 		if cfg.Meeting.DiarizeDuringMeeting {
 			// As a meeting recorded today is: Tomoe's own diarizer, its
 			// fingerprints saved so the meeting can teach voice profiles
 			// and be rediarized later. diarize_during_meeting = false
 			// keeps the previous pass below.
 			done, err := retranscribeWithDiarizer(cfg, status, store, sess)
-			if done || err != nil {
+			if err != nil {
 				return err
+			}
+			if done {
+				rematch()
+				return nil
 			}
 		}
 		sm, smPath, _ := status.SpeakerModelFor(cfg.Meeting.SpeakerModel, sess.Language)
@@ -689,6 +697,7 @@ var sessionRetranscribeCmd = &cobra.Command{
 		if err := store.Save(sess); err != nil {
 			return fmt.Errorf("saving session: %w", err)
 		}
+		rematch()
 
 		fmt.Printf("Done: identified speakers for %d segments.\n", count)
 		return nil
@@ -709,9 +718,11 @@ var sessionListCmd = &cobra.Command{
 			return nil
 		}
 
+		matches := icalendar.DefaultStore()
 		for _, sess := range sessions {
+			title, _ := icalendar.SessionTitle(sess, store, matches)
 			fmt.Printf("  %s  %s  (%d segments, %.0fs)\n",
-				sess.ID, sess.Title, len(sess.Segments), sess.Duration)
+				sess.ID, title, len(sess.Segments), sess.Duration)
 		}
 		return nil
 	},

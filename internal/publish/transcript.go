@@ -5,15 +5,19 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sosuke-ai/tomoe-pc/calendar"
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 	"github.com/sosuke-ai/tomoe-pc/publish"
 )
 
 // FromSession is sess as publishers get it. store and dir (the session's
 // folder) supply what a companion app wrote beside it: the calendar
-// event's subject and invitees, the Teams transcript's subject. yourName
-// ([output] your_name) names the user's own lines; "" keeps "You".
-func FromSession(store *session.Store, dir string, sess *session.Session, yourName string) publish.Transcript {
+// event's subject and invitees, the Teams transcript's subject. matches
+// (nil skips it) is Tomoe's own calendar match cache, whose event comes
+// first. yourName ([output] your_name) names the user's own lines; ""
+// keeps "You".
+func FromSession(store *session.Store, matches *icalendar.Store, dir string, sess *session.Session, yourName string) publish.Transcript {
 	t := publish.Transcript{
 		SessionID:       sess.ID,
 		Title:           sess.Title,
@@ -24,20 +28,20 @@ func FromSession(store *session.Store, dir string, sess *session.Session, yourNa
 		Language:        sess.Language,
 		Segments:        []publish.Segment{},
 	}
+	// As the app shows it (see icalendar.SessionTitle).
+	var matched *calendar.Event
+	t.Title, matched = icalendar.SessionTitle(sess, store, matches)
 	if store != nil {
 		t.CalendarTitle = store.CalendarSubject(sess.ID)
 		if teams := store.TeamsTranscript(sess.ID); teams != nil {
 			t.TeamsTitle = strings.Join(strings.Fields(teams.Subject), " ")
 		}
 	}
-	// As the app shows it: the calendar's name unless the user gave one.
-	if !sess.TitleSet && t.CalendarTitle != "" {
-		t.Title = t.CalendarTitle
-	}
-	if strings.TrimSpace(t.Title) == "" {
-		t.Title = "Session " + sess.CreatedAt.Format("2006-01-02 15:04")
-	}
-	if dir != "" {
+	if matched != nil {
+		// Tomoe's own match: its event, and the people invited to it.
+		t.CalendarTitle = strings.Join(strings.Fields(matched.Title), " ")
+		t.Attendees = attendees(matched)
+	} else if dir != "" {
 		for _, name := range session.ReadCalendarInvitees(dir) {
 			t.Attendees = append(t.Attendees, publish.Person{Name: name})
 		}
@@ -75,6 +79,31 @@ func FromSession(store *session.Store, dir string, sess *session.Session, yourNa
 		t.Formats.VTT = vtt.String()
 	}
 	return t
+}
+
+// attendees is the people invited to ev by name: the organizer, then
+// each participant, once each. Someone listed by address only goes by
+// the address.
+func attendees(ev *calendar.Event) []publish.Person {
+	people := ev.Participants
+	if ev.Organizer != nil {
+		people = append([]calendar.Participant{*ev.Organizer}, people...)
+	}
+	var out []publish.Person
+	seen := map[string]bool{}
+	for _, p := range people {
+		name := strings.Join(strings.Fields(p.Name), " ")
+		if name == "" {
+			name = strings.TrimSpace(p.Email)
+		}
+		key := strings.ToLower(name)
+		if name == "" || seen[key] {
+			continue
+		}
+		seen[key] = true
+		out = append(out, publish.Person{Name: name})
+	}
+	return out
 }
 
 // millis is seconds as whole milliseconds, never negative.
