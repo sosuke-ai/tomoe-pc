@@ -1447,81 +1447,44 @@ profiles'. In the 72-minute meeting, two of the three unnamed people had
 been heard in only one earlier meeting (their profiles weren't in use
 yet) and one in none.
 
-## Bogus persons in the live transcript (2026-11-28)
+## Live view: folding small speakers (2026-11-28)
 
-The complaint: "within a meeting there are a lot of bogus persons". Same
-19 Linux meetings and Teams references as above (69 remote people with
-20 words or more). A label shown is *bogus* when it's left over after the
-best one-to-one map of labels to people: a piece of someone who already
-has a label, or a label on audio no Teams speaker covers. Labels that
-voice profiles name alike count as one person.
+Same 19 Linux meetings and Teams references (69 remote people with 20+
+words). A *bogus person* is a label left over after the best one-to-one
+map of labels to people. The final labels had 80 (10 bogus), but during
+the meeting every recluster showed every cluster it found:
+MinSpeakerSeconds and MinSpeakerWords applied only at the end. Replaying
+the reclusters through SessionDiarizer, with `live_fold_small_speakers`
+off and on:
 
-**Final transcript.**
-
-| | Labels | Bogus | People without a label of their own | Words right |
-|---|---|---|---|---|
-| installed build (May, sherpa after the meeting) | 592 | 520 | 3 | 91.6% |
-| own diarizer, ERes2Net-en defaults | 80 | 10 | 1 | 97.4% |
-| same, with voice profiles (taught by Teams) | 80 | 10 | 1 | 97.4% |
-
-Voice profiles only name speakers: a profile names at most one voice a
-meeting, so they never join two labels. The 10 left are voices that
-really do sound different from their person's own (cosine -0.06 to 0.18
-to that person's cluster, while two different people's median is 0.19):
-- overlapping speech: 3;
-- one person sounding different for a stretch: 3;
-- a video or shared audio: 3;
-- scattered backchannels: 1.
-No setting removes them without taking someone's label away.
-
-**While the meeting runs it was much worse.** Reclusters (every 10 s)
-showed every cluster they found: MinSpeakerSeconds and MinSpeakerWords
-applied only to the final labels. Persons shown, all 19 meetings, by a
-replay of the reclusters through SessionDiarizer:
-
-| | 5 min | 10 min | 20 min | end | peak |
+| All 19 meetings | 5 min | 10 min | 20 min | end | peak |
 |---|---|---|---|---|---|
 | people who had spoken | 35 | 45 | 56 | 69 | |
-| installed build (live speaker.Tracker) | 264 | 504 | 912 | 1768 | 1768 |
-| own diarizer | 68 | 112 | 160 | 265 | 274 |
-| with `live_fold_small_speakers` | 41 | 51 | 60 | 85 | 102 |
+| persons shown, off | 68 | 112 | 160 | 265 | 274 |
+| persons shown, on | 41 | 51 | 60 | 85 | 102 |
+| bogus, off / on | 24 / 4 | 62 / 6 | 101 / 5 | 189 / 15 | |
+| words right, off / on | 97.8 / 97.7% | 97.1 / 97.6% | 97.6 / 98.0% | 97.2 / 97.5% | |
 
-At the end of the meeting the own diarizer showed 189 persons who weren't
-a distinct person:
+A new voice first gets a label of its own after a median 8 s both ways
+(90th percentile 15 s off, 18 s on).
+
+**Causes** of the 189 at the end, with the fold off:
 - 121 clusters with under 2 s of speech;
 - 25 labels with under 20 words;
 - 32 on noise;
 - 3 stale labels from an earlier recluster;
-- 8 that stay apart in the final labels too.
+- 8 that stay bogus in the final labels too (overlapping speech, one person
+  sounding different for a stretch, played media).
 
-**The fold** (`live_fold_small_speakers`, on by default) shows what the
-final labels absorb absorbed during the meeting too, once it has had
-time to grow:
-- A speaker still under MinSpeakerSeconds 10 s after their first turn is
-  shown as the larger speaker whose voice is likest.
-- A label still under MinSpeakerWords 20 s after its first line takes a
-  neighbouring line's label.
-- Each recluster decides afresh, so a voice that grows gets its own label
-  back, and names the user gave are never folded.
-
-Results:
-- Bogus persons at 5/10/20 min/end: 24/62/101/189 → 4/6/5/15.
-- Live words right at the same marks: 97.8/97.1/97.6/97.2% →
-  97.7/97.6/98.0/97.5%.
-- People without a label of their own at the end: 1, as before.
-- A new voice first gets a label of its own after a median 8 s, as
-  before (90% within 18 s, was 15 s).
-- Final labels are unchanged.
-
-The ages were chosen leaving one meeting out (84 rules; this family won
-in 18 of 19). Variants measured:
-- Without the ages: as few persons as the final labels, but a new voice
-  waits for its 20th word (90% within 94 s).
-- Showing a new voice only after 4–10 s of speech: more bogus persons
-  and longer waits.
-- Showing small clusters as "New speaker" instead: no better.
-
-The fold costs under half a millisecond a recluster.
+**Rejected** when choosing rules leaving one meeting out (84 rules; the
+fold with its 10 s / 20 s ages won in 18 of 19):
+- folding with no ages: 10 bogus at the end, but a new voice waits for its
+  20th word (90th percentile 94 s);
+- showing a voice only after 4/6/10 s of speech: 26/20/15 bogus at the
+  end, with 90th-percentile waits of 37/94/123 s;
+- showing small clusters as "New speaker" instead of folding them: no
+  better;
+- moving stale lines to the nearest current turn: no change.
 
 ## Open questions
 
