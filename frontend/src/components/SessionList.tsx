@@ -37,7 +37,7 @@ function PlatformBadge({ platform }: { platform?: string }) {
         borderRadius: 3,
         backgroundColor: bg,
         color: '#fff',
-        marginLeft: 6,
+        marginRight: 6,
         verticalAlign: 'middle',
       }}
     >
@@ -67,14 +67,18 @@ function LanguageBadge({ language }: { language?: string }) {
   );
 }
 
-// CalendarChip surfaces the linked event on a session row. Rendered only
-// when the backend attached a `calendar_event` via the local cache. Tooltip
-// shows organizer + up to 5 attendees ("+N more").
-function CalendarChip({ event }: { event?: CalendarEvent }) {
+// CalendarChip surfaces the linked event on a session row, at the start of
+// its second line so a narrow row never cuts it off. Rendered only when the
+// backend attached a `calendar_event` via the local cache. The session is
+// usually already titled after the event, so the chip then says who was
+// invited; after a rename it names the event. Tooltip: the event, its
+// organizer and up to 5 attendees ("+N more").
+function CalendarChip({ event, sessionTitle }: { event?: CalendarEvent; sessionTitle: string }) {
   if (!event) return null;
+  const invited = Math.max(event.participant_count ?? 0, event.participants?.length ?? 0);
   const shown = (event.participants || []).slice(0, 5);
   const remaining = Math.max(0, (event.participant_count ?? (event.participants?.length ?? 0)) - shown.length);
-  const parts: string[] = [];
+  const parts: string[] = [`Calendar: ${event.title}${event.provider ? ` (${event.provider})` : ''}`];
   if (event.organizer?.name || event.organizer?.email) {
     parts.push(`Organizer: ${event.organizer.name || event.organizer.email}`);
   }
@@ -89,6 +93,9 @@ function CalendarChip({ event }: { event?: CalendarEvent }) {
     parts.push(`Match score: ${event.match_score}`);
   }
   const tooltip = parts.join('\n');
+  const label = event.title.trim() !== sessionTitle.trim()
+    ? event.title
+    : invited > 0 ? `${invited} invited` : 'calendar';
   return (
     <span
       title={tooltip}
@@ -108,7 +115,7 @@ function CalendarChip({ event }: { event?: CalendarEvent }) {
         whiteSpace: 'nowrap',
       }}
     >
-      📅 {event.title}
+      📅 {label}
     </span>
   );
 }
@@ -303,9 +310,9 @@ export default function SessionList({ onExport, onHints }: Props) {
                           {sess.title}
                           <PlatformBadge platform={sess.platform} />
                           <LanguageBadge language={sess.language} />
-                          <CalendarChip event={sess.calendar_event} />
                         </div>
                         <div className="session-meta">
+                          <CalendarChip event={sess.calendar_event} sessionTitle={sess.title} />
                           {new Date(sess.created_at).toLocaleDateString()}
                           {sess.platform && sess.platform !== 'Unknown' && (
                             <> &middot; {sess.platform}</>

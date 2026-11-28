@@ -84,6 +84,9 @@ export interface CalendarEvent {
   start_time: string;
   end_time: string;
   meeting_url?: string;
+  all_day?: boolean;
+  status?: string;   // "confirmed" | "tentative" | "cancelled" | ""
+  platform?: string; // "Teams" | "Meet" | "Zoom" | "Webex" | "Slack" | ""
   matched_at: string;
   match_score?: number;
 }
