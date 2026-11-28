@@ -83,6 +83,9 @@ name = "mark"                   # runs tomoe-mark; Tomoe finds it by itself
 auto = false                    # true: send every meeting once it is saved
 ```
 
+There is no `your_name` field in the app's Settings yet (a follow-up). Set it
+in `config.toml`.
+
 `[[publish]]` takes these keys:
 
 | Key | Meaning |
@@ -129,20 +132,29 @@ tomoe session publish <session-id>
   saved either way. Auto mode never sends a meeting again: not after you rename
   it, name its speakers or re-transcribe it. Sending it again is up to you (6).
 - **In the app:** a session's **Export** dialog has a **Send to mark** button.
-  Once the meeting has been sent, it reads **Resend** (hover to see when), with a
-  line saying what resending does. The result shows under the button.
+  Once the meeting has been sent, it reads **Resend** (hover to see when, and
+  whether the meeting changed since).
+  - Unchanged, it just says the copy is up to date.
+  - Changed, it first says what replacing does, and sends only when you press
+    **Replace**.
+
+  The result shows under the button.
 
 ## 6. Sending again
 
-A meeting goes to each plug-in once. To send it again, after a rename, after
-naming speakers or after re-transcribing, ask for it with `--replace`:
+A meeting goes to each plug-in once. Sending it again without `--replace`
+depends on whether it changed:
+- **Unchanged:** Tomoe answers that it's up to date, and sends nothing.
+- **Changed since** (after a rename, naming speakers or a re-transcribe): Tomoe
+  refuses. It says when the meeting was sent and what replacing would do: Mark
+  drops the copy sent before, with any shares on it, and redoes its notes and
+  action items.
+
+To send the changed meeting anyway, ask for it:
 
 ```bash
 tomoe session publish <session-id> --replace
 ```
-
-Without `--replace`, a meeting sent before isn't sent again. Tomoe says when it
-was sent and what replacing would do.
 
 Tomoe remembers each push: the copy's id is kept in
 `~/.local/state/tomoe/published/<session-id>/mark.json`. Sending again hands it
@@ -207,7 +219,7 @@ When something goes wrong:
 | `Mark refused the sign-in` | Sign in again; check the PAT hasn't expired. |
 | `pat_file … can be read by other users` | `chmod 600` the file. |
 | `nothing was said in this session` | The meeting has no transcribed lines; nothing to send. |
-| `already sent on … (id …)` | Sent before: add `--replace` to send it again (6). |
+| `already sent on … (id …), and it has changed since` | Add `--replace` to send it again (6). |
 | `no answer within 2m0s` | Mark or the network is slow: raise `timeout_seconds` and send it again. A failed push keeps no receipt, so no `--replace` is needed, and the upload key stops a duplicate. |
 | `Tomoe sent no WebVTT … update Tomoe` | Your tomoe-mark is newer than your Tomoe. |
 | `Mark couldn't read the transcript (line N)` | Run `tomoe session export <id> --format vtt` and look at that line; please report it. |
