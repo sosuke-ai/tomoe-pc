@@ -1,6 +1,7 @@
 package diarize
 
 import (
+	"context"
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
@@ -8,30 +9,29 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-	"sync"
 
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/models"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
-	"github.com/sosuke-ai/tomoe-pc/internal/voices"
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
 // learnShare is how much of a fingerprint's speech must be under one name
-// for it to teach that name's profile: stricter than for clustering
-// (roomTileShare), as a profile outlives the meeting.
+// for it to teach voice recognition that name's voice: stricter than for
+// clustering (roomTileShare), as what's learnt outlives the meeting.
 const learnShare = 0.8
 
 // VoicesFromTiles is each person's voice in a meeting, from the
 // fingerprints heard while their own tile was lit (not a room's: a room's
 // tile is lit for everyone in it). offset converts the fingerprints' time
 // to session time (StreamInfo.Offset).
-func VoicesFromTiles(p *Prepared, hints []Hint, offset float64) []voices.Learned {
+func VoicesFromTiles(p *Prepared, hints []Hint, offset float64) []voiceid.Learned {
 	return voicesFromTilesSkipping(p, hints, offset, nil)
 }
 
 // voicesFromTilesSkipping is VoicesFromTiles, leaving out session times
 // skip says are unsure (nil: none).
-func voicesFromTilesSkipping(p *Prepared, hints []Hint, offset float64, skip func(t float64) bool) []voices.Learned {
+func voicesFromTilesSkipping(p *Prepared, hints []Hint, offset float64, skip func(t float64) bool) []voiceid.Learned {
 	at := TileTimeline(hints, hintLag)
 	display := tileDisplayNames(hints)
 	return voicesBy(p, offset, func(t float64) string {
@@ -43,13 +43,13 @@ func voicesFromTilesSkipping(p *Prepared, hints []Hint, offset float64, skip fun
 			return ""
 		}
 		return display[k]
-	}, voices.FromTile)
+	}, voiceid.FromTile)
 }
 
 // VoicesFromSpeakers is each named speaker's voice in a meeting: who(t)
 // is the name of whoever spoke at session time t, or "".
-func VoicesFromSpeakers(p *Prepared, offset float64, who func(t float64) string) []voices.Learned {
-	return voicesBy(p, offset, who, voices.FromNamed)
+func VoicesFromSpeakers(p *Prepared, offset float64, who func(t float64) string) []voiceid.Learned {
+	return voicesBy(p, offset, who, voiceid.FromNamed)
 }
 
 // SpeakerAt returns who spoke at session time t by the transcript: the
@@ -80,7 +80,7 @@ func SpeakerAt(segs []session.Segment, name func(label string) string) func(t fl
 	}
 }
 
-func voicesBy(p *Prepared, offset float64, who func(t float64) string, source string) []voices.Learned {
+func voicesBy(p *Prepared, offset float64, who func(t float64) string, source string) []voiceid.Learned {
 	names := p.PairTiles(who, offset, learnShare)
 	by := map[string][]int{}
 	for i, n := range names {
@@ -88,9 +88,9 @@ func voicesBy(p *Prepared, offset float64, who func(t float64) string, source st
 			by[n] = append(by[n], i)
 		}
 	}
-	out := make([]voices.Learned, 0, len(by))
+	out := make([]voiceid.Learned, 0, len(by))
 	for name, idx := range by {
-		var v voices.Voice
+		var v voiceid.Voice
 		for _, i := range idx {
 			v.Add(p.Embeddings[i])
 		}
@@ -104,7 +104,7 @@ func voicesBy(p *Prepared, offset float64, who func(t float64) string, source st
 			if spoke > most {
 				mostSpeech, most = i, spoke
 			}
-			if sim := voices.Similarity(c, p.Embeddings[i]); spoke >= clipSpeech && sim > bestSim {
+			if sim := voiceid.Similarity(c, p.Embeddings[i]); spoke >= clipSpeech && sim > bestSim {
 				best, bestSim = i, sim
 			}
 		}
@@ -112,7 +112,7 @@ func voicesBy(p *Prepared, offset float64, who func(t float64) string, source st
 			best = mostSpeech
 		}
 		start, end, _ := p.pairSpan(best)
-		out = append(out, voices.Learned{Name: name, Source: source, Voice: v, Clip: voices.Clip{Start: start + offset, End: end + offset}})
+		out = append(out, voiceid.Learned{Name: name, Source: source, Voice: v, Clip: voiceid.Clip{Start: start + offset, End: end + offset}})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -164,43 +164,6 @@ func tileDisplayNames(hints []Hint) map[string]string {
 		}
 	}
 	return out
-}
-
-var (
-	voiceStoreMu sync.Mutex
-	voiceStores  = map[string]*voices.Store{}
-)
-
-// VoiceStore is the process's voice profiles for a speaker model
-// (DataDir/voices/<model>.json: another model's fingerprints can't be
-// compared), with m's naming rules; one Store per model per process, so
-// the app's edits and a meeting's learning go through the same one.
-func VoiceStore(m config.MeetingConfig, model string) (*voices.Store, error) {
-	if model == "" {
-		return nil, fmt.Errorf("no speaker model named")
-	}
-	voiceStoreMu.Lock()
-	defer voiceStoreMu.Unlock()
-	params := voices.DefaultParams()
-	if m.VoiceProfileThreshold > 0 {
-		params.Threshold = m.VoiceProfileThreshold
-	}
-	if m.VoiceProfileMargin > 0 {
-		params.Margin = m.VoiceProfileMargin
-	}
-	if m.VoiceProfileMinMeetings > 0 {
-		params.MinMeetings = m.VoiceProfileMinMeetings
-	}
-	if s := voiceStores[model]; s != nil {
-		s.SetParams(params)
-		return s, nil
-	}
-	s, err := voices.Open(voices.Path(config.DataDir(), model), SameName, params)
-	if err != nil {
-		return nil, err
-	}
-	voiceStores[model] = s
-	return s, nil
 }
 
 // GivenName is the name in a label the user gave a speaker ("" for the
@@ -257,11 +220,19 @@ func modelBySettings(threshold float64) string {
 	return found
 }
 
-// LearnSaved teaches the voice profiles from a saved session: the voices
-// heard while a person's own tile was lit (except speakers the window and
-// the voice disagree on), and the speakers given a name (GivenName).
-// hints are the session's name reads.
+// LearnSaved teaches voice recognition (the engine m picks) from a saved
+// session: the voices heard while a person's own tile was lit (except
+// speakers the window and the voice disagree on), the speakers given a
+// name (GivenName), and those its Teams transcript names. hints are the
+// session's name reads. ErrVoiceRecognitionOff if m picks no engine.
 func LearnSaved(m config.MeetingConfig, dir string, sess *session.Session, hints []Hint) ([]string, error) {
+	engine, err := VoiceEngine(m)
+	if err != nil {
+		return nil, err
+	}
+	if engine == nil {
+		return nil, ErrVoiceRecognitionOff
+	}
 	p, info, err := LoadSaved(dir)
 	if err != nil {
 		return nil, err
@@ -269,18 +240,14 @@ func LearnSaved(m config.MeetingConfig, dir string, sess *session.Session, hints
 	if info.Model == "" {
 		return nil, fmt.Errorf("can't tell which speaker model made the fingerprints")
 	}
-	store, err := VoiceStore(m, info.Model)
-	if err != nil {
-		return nil, err
-	}
 	learned := voicesFromTilesSkipping(p, hints, info.Offset, unsureAt(sess.Segments, unsureLabels(sess)))
 	learned = append(learned, VoicesFromSpeakers(p, info.Offset, SpeakerAt(sess.Segments, GivenName))...)
 	if tr := session.ReadTeamsTranscript(dir); tr != nil {
 		if who := TeamsSpeakerAt(sess, tr); who != nil {
-			learned = append(learned, voicesBy(p, info.Offset, who, voices.FromTeams)...)
+			learned = append(learned, voicesBy(p, info.Offset, who, voiceid.FromTeams)...)
 		}
 	}
-	return store.Learn(sess.ID, sess.CreatedAt, mergeLearned(learned))
+	return engine.Learn(context.Background(), voiceid.Meeting{Model: info.Model, Session: sess.ID, At: sess.CreatedAt, Heard: mergeLearned(learned)})
 }
 
 // TeamsSpeakerAt is who the meeting's Teams transcript says spoke at
@@ -338,13 +305,13 @@ func TeamsSpeakerAt(sess *session.Session, tr *session.TeamsTranscript) func(t f
 
 // mergeLearned pools what a meeting's Teams transcript taught under a name
 // into what the meeting window or the user's own names taught under it,
-// since a meeting teaches a profile once (the first source and clip are
+// since a meeting teaches a person's voice once (the first source and clip are
 // kept). Other entries are left as they were.
-func mergeLearned(in []voices.Learned) []voices.Learned {
+func mergeLearned(in []voiceid.Learned) []voiceid.Learned {
 	at := map[string]int{}
-	var out []voices.Learned
+	var out []voiceid.Learned
 	for _, l := range in {
-		if i, ok := at[l.Name]; ok && l.Source == voices.FromTeams {
+		if i, ok := at[l.Name]; ok && l.Source == voiceid.FromTeams {
 			out[i].Voice.Merge(l.Voice)
 			continue
 		}

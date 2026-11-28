@@ -1,6 +1,7 @@
 package diarize
 
 import (
+	"context"
 	"encoding/gob"
 	"encoding/json"
 	"fmt"
@@ -14,7 +15,7 @@ import (
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/models"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
-	"github.com/sosuke-ai/tomoe-pc/internal/voices"
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
 // SessionDiarizer diarizes a recording session while it's recorded
@@ -63,16 +64,19 @@ type SessionDiarizer struct {
 	hints   []Hint
 	names   map[int]string
 	renames map[int]string
-	// voiceNames are names from voice profiles, for speakers the meeting
-	// window didn't name, named only by a room's tile, or named someone
-	// else (voiceWindow has the window's name). voiceDoubts are speakers
-	// the window named whose voice is somewhat like someone else's.
-	voiceNames  map[int]voices.Matched
+	// voiceNames are names from voice recognition, for speakers the
+	// meeting window didn't name, named only by a room's tile, or named
+	// someone else (voiceWindow has the window's name). voiceDoubts are
+	// speakers the window named whose voice is somewhat like someone
+	// else's.
+	voiceNames  map[int]voiceid.Match
 	voiceWindow map[int]string
-	voiceDoubts map[int]voices.Matched
-	// corrected are speakers a profile named that the user then named
-	// otherwise: the profile learns they aren't them.
-	corrected map[int]voices.Matched
+	voiceDoubts map[int]voiceid.Match
+	// corrected are speakers voice recognition named that the user then
+	// named otherwise: the engine learns they aren't them.
+	corrected map[int]voiceid.Match
+	// model is the speaker model the fingerprints are from.
+	model string
 }
 
 // SessionOptions are a SessionDiarizer's callbacks; any may be nil.
@@ -84,10 +88,10 @@ type SessionOptions struct {
 	// just before (see StreamConfig.OnSpeakerChange), with the session
 	// time of the window that showed it.
 	OnSpeakerChange func(at float64)
-	// Voices, if set, names speakers the meeting window can't from voice
-	// profiles, and learns profiles from the meeting when it ends
-	// (MeetingConfig.VoiceProfiles).
-	Voices *voices.Store
+	// Voices, if set, is the voice recognition engine that names
+	// speakers the meeting window can't and learns from the meeting when
+	// it ends; unset, the one the settings pick (VoiceEngine), if any.
+	Voices voiceid.Engine
 }
 
 // NewSessionDiarizer starts diarizing a meeting in lang, or returns nil and
@@ -101,12 +105,12 @@ func NewSessionDiarizer(m config.MeetingConfig, status *models.Status, lang stri
 	if err != nil {
 		return nil, err
 	}
-	if m.VoiceProfiles && opts.Voices == nil {
-		if opts.Voices, err = VoiceStore(m, sc.EmbeddingModelID); err != nil {
-			fmt.Printf("voice profiles off for this meeting: %v\n", err)
+	if opts.Voices == nil {
+		if opts.Voices, err = VoiceEngine(m); err != nil {
+			fmt.Printf("voice recognition off for this meeting: %v\n", err)
 		}
 	}
-	d := &SessionDiarizer{lock: lock, split: m.SplitOnSpeakerChange, minWords: m.MinSpeakerWords, shortLines: m.HighlightShortLines, hintFirst: m.LiveLabelsFromHighlight, opts: opts, liveTo: map[string]string{}, renames: map[int]string{}}
+	d := &SessionDiarizer{lock: lock, split: m.SplitOnSpeakerChange, minWords: m.MinSpeakerWords, shortLines: m.HighlightShortLines, hintFirst: m.LiveLabelsFromHighlight, opts: opts, liveTo: map[string]string{}, renames: map[int]string{}, model: sc.EmbeddingModelID}
 	sc.OnTimeline = d.apply
 	if m.DiarizeRoomSplit {
 		sc.Tiles = d.tileTimeline
@@ -297,7 +301,7 @@ func (d *SessionDiarizer) LabelNewLocked(seg *session.Segment) {
 }
 
 // labelsLocked labels the timeline's speakers: the user's rename, else
-// "Person N (Name)" for a speaker a voice profile names (see callVoices)
+// "Person N (Name)" for a speaker voice recognition names (see callVoices)
 // or hints have named by the time through, else "Person N".
 func (d *SessionDiarizer) labelsLocked(through float64) map[int]string {
 	d.names = nameSpeakers(d.timeline.Turns, d.hints, through)
@@ -337,15 +341,14 @@ func (d *SessionDiarizer) speakerNamedLocked(name string) (int, bool) {
 	return found, n == 1
 }
 
-// matchVoicesLocked names, from the voice profiles, the timeline's
-// speakers the user didn't rename: over the window's name when the voice
-// clearly disagrees (callVoices). A name the user gave another speaker is
-// taken.
+// matchVoicesLocked names by voice the timeline's speakers the user
+// didn't rename: over the window's name when the voice clearly disagrees
+// (callVoices). A name the user gave another speaker is taken.
 func (d *SessionDiarizer) matchVoicesLocked() voiceCall {
 	if d.opts.Voices == nil || d.timeline == nil || len(d.timeline.Voices) == 0 {
 		return voiceCall{}
 	}
-	open := map[int]voices.Voice{}
+	open := map[int]voiceid.Voice{}
 	for k := range d.timeline.Labels {
 		if d.renames[k] != "" {
 			continue
@@ -354,7 +357,7 @@ func (d *SessionDiarizer) matchVoicesLocked() voiceCall {
 			open[k] = v
 		}
 	}
-	return callVoices(d.opts.Voices, open, d.names, func(name string) bool {
+	return callVoices(recognizer{d.opts.Voices, d.model}, open, d.names, func(name string) bool {
 		for k := range d.timeline.Labels {
 			if SameName(d.renames[k], name) {
 				return true
@@ -447,7 +450,7 @@ func (d *SessionDiarizer) RenameLocked(label, name string) ([]session.Segment, b
 		if d.labelFor(k) == label {
 			if m := d.voiceNames[k]; m.Name != "" && !SameName(m.Name, name) {
 				if d.corrected == nil {
-					d.corrected = map[int]voices.Matched{}
+					d.corrected = map[int]voiceid.Match{}
 				}
 				d.corrected[k] = m
 			}
@@ -458,8 +461,8 @@ func (d *SessionDiarizer) RenameLocked(label, name string) ([]session.Segment, b
 	return nil, false
 }
 
-// voiceByLabelLocked maps the labels of speakers a profile named to
-// their match.
+// voiceByLabelLocked maps the labels of speakers voice recognition named
+// to their match.
 func (d *SessionDiarizer) voiceByLabelLocked() map[string]*session.VoiceMatch {
 	if len(d.voiceNames) == 0 {
 		return nil
@@ -618,11 +621,12 @@ func (d *SessionDiarizer) tileTimeline() (func(t float64) string, float64) {
 	return TileTimeline(hints, hintLag), offset
 }
 
-// learnLocked returns what teaches the voice profiles from this meeting,
-// to run once the lock is released: the voices heard while a person's own
-// tile was lit (except speakers the window and the voice disagree on),
-// then those of the speakers the user named (which win). Call after
-// markVoiceNamesLocked.
+// learnLocked returns what teaches voice recognition from this meeting,
+// to run once the lock is released: the voices the user said aren't whom
+// the engine named, the names the user gave, the voices heard while a
+// person's own tile was lit (except speakers the window and the voice
+// disagree on), then those of the speakers the user named (which win).
+// Call after markVoiceNamesLocked.
 func (d *SessionDiarizer) learnLocked() func() {
 	hints := append([]Hint(nil), d.hints...)
 	segs := append([]session.Segment(nil), d.sess.Segments...)
@@ -631,26 +635,17 @@ func (d *SessionDiarizer) learnLocked() func() {
 	for _, n := range d.renames {
 		renamed[n] = true
 	}
-	id, at, offset, store := d.sess.ID, d.sess.CreatedAt, d.offset, d.opts.Voices
-	type rejection struct {
-		profile string
-		voice   voices.Voice
-	}
-	var rejections []rejection
+	meeting := voiceid.Meeting{Model: d.model, Session: d.sess.ID, At: d.sess.CreatedAt}
+	offset, engine := d.offset, d.opts.Voices
 	for k, m := range d.corrected {
 		if v, ok := d.timeline.Voices[k]; ok {
-			rejections = append(rejections, rejection{m.Profile, v})
+			meeting.NotThem = append(meeting.NotThem, voiceid.NotThem{Profile: m.Profile, Voice: v})
 		}
 	}
+	for n := range renamed {
+		meeting.Named = append(meeting.Named, n) // the user named someone that: they mean it
+	}
 	return func() {
-		for _, r := range rejections {
-			if err := store.Reject(r.profile, id, at, r.voice); err != nil {
-				fmt.Printf("session %s: couldn't record a wrong voice name: %v\n", id, err)
-			}
-		}
-		for n := range renamed {
-			_ = store.Unforget(n) // the user named someone that: they mean it
-		}
 		p := d.stream.Prepared()
 		learned := voicesFromTilesSkipping(p, hints, offset, unsureAt(segs, unsure))
 		if len(renamed) > 0 {
@@ -661,17 +656,19 @@ func (d *SessionDiarizer) learnLocked() func() {
 				return ""
 			}))...)
 		}
-		names, err := store.Learn(id, at, learned)
+		meeting.Heard = learned
+		names, err := engine.Learn(context.Background(), meeting)
 		if err != nil {
-			fmt.Printf("session %s: couldn't save voice profiles: %v\n", id, err)
-		} else if len(names) > 0 {
-			fmt.Printf("session %s: voice profiles learnt for %d people\n", id, len(names))
+			fmt.Printf("session %s: voice recognition: %v\n", meeting.Session, err)
+		}
+		if len(names) > 0 {
+			fmt.Printf("session %s: voices learnt for %d people\n", meeting.Session, len(names))
 		}
 	}
 }
 
-// markVoiceNamesLocked marks the final lines whose speaker a profile named
-// and records those speakers with the session.
+// markVoiceNamesLocked marks the final lines whose speaker voice
+// recognition named and records those speakers with the session.
 func (d *SessionDiarizer) markVoiceNamesLocked() {
 	byVoice := d.voiceByLabelLocked()
 	for i := range d.sess.Segments {
@@ -681,13 +678,13 @@ func (d *SessionDiarizer) markVoiceNamesLocked() {
 	d.sess.VoiceNames = nil
 	for k, m := range d.voiceNames {
 		if m.Name != "" {
-			d.sess.VoiceNames = append(d.sess.VoiceNames, session.VoiceName{Label: d.labelFor(k), Name: m.Name, Profile: m.Profile, Model: d.stream.cfg.EmbeddingModelID, Similarity: m.Similarity, Window: d.voiceWindow[k]})
+			d.sess.VoiceNames = append(d.sess.VoiceNames, session.VoiceName{Label: d.labelFor(k), Name: m.Name, Profile: m.Profile, Model: d.model, Similarity: m.Similarity, Window: d.voiceWindow[k]})
 		}
 	}
 	sort.Slice(d.sess.VoiceNames, func(i, j int) bool { return d.sess.VoiceNames[i].Label < d.sess.VoiceNames[j].Label })
 	d.sess.VoiceDoubts = nil
 	for k, m := range d.voiceDoubts {
-		d.sess.VoiceDoubts = append(d.sess.VoiceDoubts, session.VoiceDoubt{Label: d.labelFor(k), Window: d.names[k], Name: m.Name, Profile: m.Profile, Model: d.stream.cfg.EmbeddingModelID, Similarity: m.Similarity})
+		d.sess.VoiceDoubts = append(d.sess.VoiceDoubts, session.VoiceDoubt{Label: d.labelFor(k), Window: d.names[k], Name: m.Name, Profile: m.Profile, Model: d.model, Similarity: m.Similarity})
 	}
 	sort.Slice(d.sess.VoiceDoubts, func(i, j int) bool { return d.sess.VoiceDoubts[i].Label < d.sess.VoiceDoubts[j].Label })
 }

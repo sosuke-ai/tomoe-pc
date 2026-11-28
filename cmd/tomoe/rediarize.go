@@ -16,11 +16,11 @@ import (
 )
 
 // sessionRediarizeCmd names saved meetings' speakers as a meeting recorded
-// today would be (room split, voice profiles), from their saved
+// today would be (room split, voice recognition), from their saved
 // fingerprints. A report by default; --apply saves, keeping a backup.
 var sessionRediarizeCmd = &cobra.Command{
 	Use:   "rediarize [session-id...]",
-	Short: "Name saved meetings' speakers as today's settings would (room split, voice profiles); a report unless --apply",
+	Short: "Name saved meetings' speakers as today's settings would (room split, voice recognition); a report unless --apply",
 	RunE: func(cmd *cobra.Command, args []string) error {
 		cfg, err := config.Load(config.Path())
 		if err != nil {
@@ -32,6 +32,10 @@ var sessionRediarizeCmd = &cobra.Command{
 			if since, err = time.ParseInLocation("2006-01-02", s, time.Local); err != nil {
 				return err
 			}
+		}
+		engine, err := diarize.VoiceEngine(cfg.Meeting)
+		if err != nil {
+			return err
 		}
 		store := session.NewStore(config.SessionDir())
 		ids := args
@@ -60,10 +64,8 @@ var sessionRediarizeCmd = &cobra.Command{
 				continue
 			}
 			o := diarize.RediarizeOptions{RoomSplit: cfg.Meeting.DiarizeRoomSplit, RoomThreshold: cfg.Meeting.RoomSplitThreshold, RoomMerge: cfg.Meeting.RoomSplitMerge}
-			if cfg.Meeting.VoiceProfiles && info.Model != "" {
-				if o.Voices, err = diarize.VoiceStore(cfg.Meeting, info.Model); err != nil {
-					return err
-				}
+			if info.Model != "" {
+				o.Voices = engine
 			}
 			res, err := diarize.Rediarize(dir, sess, savedHints(dir, sess, cfg.Meeting.SnapReadsToInvitees), o)
 			if err != nil {

@@ -171,6 +171,28 @@ export default function SettingsPanel() {
     );
   }
 
+  // Voice recognition is an engine's name ("" off); the toggle picks the
+  // built-in one, keeping the older VoiceProfiles switch in step. A config
+  // with only voice_profiles = true is the built-in engine.
+  function voiceRecognitionToggle() {
+    const m = draft!.Meeting;
+    const engine = m.VoiceRecognition === 'none' ? '' : (m.VoiceRecognition || (m.VoiceProfiles ? 'local' : ''));
+    const on = engine !== '';
+    return (
+      <label className="setting-toggle">
+        <input
+          type="checkbox"
+          checked={on}
+          onChange={e => {
+            set('Meeting', 'VoiceRecognition', e.target.checked ? 'local' : '');
+            set('Meeting', 'VoiceProfiles', e.target.checked);
+          }}
+        />
+        <span>{on ? (engine === 'local' ? 'On' : `On (${engine})`) : 'Off'}</span>
+      </label>
+    );
+  }
+
   function toggleLanguage(code: string, on: boolean) {
     const langs = draft!.Multilingual.Languages ?? [];
     const next = on ? [...langs.filter(l => l !== code), code] : langs.filter(l => l !== code);
@@ -349,7 +371,7 @@ export default function SettingsPanel() {
               <Row label="Recluster every (seconds)" hint="How often labels during the meeting are updated">{num('Meeting', 'DiarizeRecluster', 5, 5)}</Row>
               <Row label="Split meeting rooms into their people" hint="A meeting room joins as one tile for everyone in it: keep its audio apart from everyone else's and tell its voices apart more finely, so the room's people come out as separate speakers. Uses the meeting window">{toggle('Meeting', 'DiarizeRoomSplit')}</Row>
               <Row label="Refine speaker cuts" hint="After each meeting, move each cut between back-to-back speakers to where the voice actually changes, from short voice fingerprints across it. A background job, about 2 minutes of one core per meeting hour">{toggle('Meeting', 'RefineSpeakerCuts')}</Row>
-              <Row label="Voice profiles" hint="Learn each person's voice from meetings where their own tile was lit or you named them (kept on this computer, fingerprints only), and name voices the meeting window can't: people in a meeting room, on the phone, in calls with no window. Manage them on the Voices page">{toggle('Meeting', 'VoiceProfiles')}</Row>
+              <Row label="Voice recognition" hint="Recognize people by voice across meetings: learn each person's voice from meetings where their own tile was lit, you named them or the Teams transcript did (voice profiles kept on this computer, fingerprints only), and name voices the meeting window can't: people in a meeting room, on the phone, in calls with no window. Off: no voices are kept, and speakers are named only from the meeting itself. Manage them on the Voices page">{voiceRecognitionToggle()}</Row>
             </>
           )}
         </Group>

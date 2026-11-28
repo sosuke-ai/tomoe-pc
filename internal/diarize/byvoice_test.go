@@ -27,7 +27,8 @@ func voiceToward(n int, e ...float32) voices.Voice {
 	return v
 }
 
-func profilesForTest(t *testing.T) *voices.Store {
+// profilesForTest is the local engine with four people's profiles.
+func profilesForTest(t *testing.T) recognizer {
 	t.Helper()
 	params := voices.DefaultParams()
 	params.MinMeetings = 1
@@ -41,7 +42,7 @@ func profilesForTest(t *testing.T) *voices.Store {
 		{Name: "Bodil Ekdahl", Voice: voiceAlong(2, 20)},
 		{Name: "Ines Moro", Voice: voiceToward(20, 0, 0, 0.8, 0.6)},
 	})
-	return store
+	return recognizer{voices.EngineOver("m", store), "m"}
 }
 
 func TestCallVoicesOverTheWindow(t *testing.T) {

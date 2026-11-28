@@ -2,7 +2,9 @@ package backend
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
@@ -19,11 +21,15 @@ import (
 	"github.com/sosuke-ai/tomoe-pc/internal/toolpath"
 	"github.com/sosuke-ai/tomoe-pc/internal/videohint"
 	"github.com/sosuke-ai/tomoe-pc/internal/voices"
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
-// The Voices page manages the voice profiles (MeetingConfig.VoiceProfiles):
-// the people Tomoe knows by voice, pairs of profiles that may be one
-// person, and voices from recent meetings nobody has named yet.
+// The Voices page manages voice recognition across meetings (the engine
+// MeetingConfig.VoiceEngine picks; off by default): the people the engine
+// knows by voice and, for the built-in engine's voice profiles, pairs
+// that may be one person, the meetings each was learnt from, and voices
+// from recent meetings nobody has named yet. With no engine the page is
+// off and touches no voice prints.
 
 // VoiceClip is a stretch of a meeting to play.
 type VoiceClip struct {
@@ -141,7 +147,9 @@ type UnknownVoice struct {
 
 // VoicesView is the Voices page.
 type VoicesView struct {
+	// Enabled: a voice recognition engine is picked (Engine, its name).
 	Enabled  bool               `json:"enabled"`
+	Engine   string             `json:"engine"`
 	Profiles []VoiceProfileView `json:"profiles"`
 	Pairs    []VoicePairView    `json:"pairs"`
 	Unknown  []UnknownVoice     `json:"unknown"`
@@ -179,15 +187,29 @@ func isUnnamed(label string) bool {
 	return name != "" && diarize.IsRoomTile(name)
 }
 
-// voiceStores are the profile stores that exist, one per speaker model.
+// voiceEngine is the voice recognition engine the settings pick (nil:
+// none).
+func (a *App) voiceEngine() (voiceid.Engine, error) {
+	return diarize.VoiceEngine(a.config().Meeting)
+}
+
+// voiceStores are the built-in engine's profile stores that exist, one per
+// speaker model; none unless it's the engine in use.
 func (a *App) voiceStores() (map[string]*voices.Store, error) {
-	cfg := a.config()
 	out := map[string]*voices.Store{}
+	e, err := a.voiceEngine()
+	if err != nil {
+		return nil, err
+	}
+	local, ok := e.(*voices.Engine)
+	if !ok {
+		return out, nil
+	}
 	for _, m := range models.SpeakerModels {
 		if _, err := os.Stat(voices.Path(config.DataDir(), m.ID)); err != nil {
 			continue
 		}
-		s, err := diarize.VoiceStore(cfg.Meeting, m.ID)
+		s, err := local.Store(m.ID)
 		if err != nil {
 			return nil, err
 		}
@@ -209,11 +231,21 @@ func (a *App) config() config.Config {
 // voices from recent meetings.
 func (a *App) Voices() (*VoicesView, error) {
 	a.fixSignals()
-	view := &VoicesView{Enabled: a.config().Meeting.VoiceProfiles, Profiles: []VoiceProfileView{}, Pairs: []VoicePairView{}, Unknown: []UnknownVoice{}, NamedByVoice: []NamedByVoiceView{}, Doubts: []VoiceDoubtView{}}
+	engine, err := a.voiceEngine()
+	if err != nil {
+		return nil, err
+	}
+	view := &VoicesView{Enabled: engine != nil, Engine: a.config().Meeting.VoiceEngine(), Profiles: []VoiceProfileView{}, Pairs: []VoicePairView{}, Unknown: []UnknownVoice{}, NamedByVoice: []NamedByVoiceView{}, Doubts: []VoiceDoubtView{}}
+	if engine == nil {
+		return view, nil
+	}
 	titles := a.sessionTitles()
 	stores, err := a.voiceStores()
 	if err != nil {
 		return nil, err
+	}
+	if _, local := engine.(*voices.Engine); !local {
+		view.Profiles = directoryProfiles(engine)
 	}
 	for model, s := range stores {
 		for _, p := range s.Profiles() {
@@ -265,8 +297,30 @@ func (a *App) Voices() (*VoicesView, error) {
 	}
 	sort.SliceStable(view.Profiles, func(i, j int) bool { return view.Profiles[i].LastHeard.After(view.Profiles[j].LastHeard) })
 	sort.SliceStable(view.Pairs, func(i, j int) bool { return view.Pairs[i].Similarity > view.Pairs[j].Similarity })
-	view.Unknown, view.NamedByVoice, view.Doubts = a.recentVoices(stores)
+	view.Unknown, view.NamedByVoice, view.Doubts = a.recentVoices(engine, stores)
 	return view, nil
+}
+
+// directoryProfiles are the people an engine other than the built-in one
+// knows, if it lists them (voiceid.Directory), for every speaker model.
+func directoryProfiles(engine voiceid.Engine) []VoiceProfileView {
+	out := []VoiceProfileView{}
+	dir, ok := engine.(voiceid.Directory)
+	if !ok {
+		return out
+	}
+	for _, m := range models.SpeakerModels {
+		people, err := dir.People(context.Background(), m.ID)
+		if err != nil {
+			fmt.Printf("voice recognition: %v\n", err)
+			continue
+		}
+		for _, p := range people {
+			out = append(out, VoiceProfileView{Model: m.ID, ID: p.ID, Name: p.Name, Meetings: p.Meetings, Fingerprints: p.Fingerprints, LastHeard: p.LastHeard, InUse: p.InUse,
+				Heard: []VoiceMeetingView{}, TakenOut: []VoiceMeetingView{}})
+		}
+	}
+	return out
 }
 
 // sessionTitles maps saved sessions' IDs to their titles.
@@ -282,8 +336,9 @@ func (a *App) sessionTitles() map[string]string {
 
 // recentVoices are, from recent saved meetings: the speakers with no name
 // who spoke for a while, each with the profile it's closest to if that's
-// close enough to suggest; and the speakers profiles named.
-func (a *App) recentVoices(stores map[string]*voices.Store) ([]UnknownVoice, []NamedByVoiceView, []VoiceDoubtView) {
+// close enough to suggest (stores: the built-in engine's); and the
+// speakers voice recognition named or doubted.
+func (a *App) recentVoices(engine voiceid.Engine, stores map[string]*voices.Store) ([]UnknownVoice, []NamedByVoiceView, []VoiceDoubtView) {
 	named, doubts := []NamedByVoiceView{}, []VoiceDoubtView{}
 	list, err := a.store.List()
 	if err != nil {
@@ -343,9 +398,9 @@ func (a *App) recentVoices(stores map[string]*voices.Store) ([]UnknownVoice, []N
 			}
 			if vd, ok := byDoubt[label]; ok {
 				if !vd.Skipped && sp.seconds >= namedSeconds {
-					s := stores[vd.Model]
+					known, _ := engine.Knows(context.Background(), vd.Model, vd.Window)
 					doubts = append(doubts, VoiceDoubtView{Session: sess.ID, Title: full.Title, At: full.CreatedAt, Label: label, Window: vd.Window, Name: vd.Name,
-						Similarity: vd.Similarity, Seconds: sp.seconds, Clip: clip, NoProfile: s == nil || !s.Knows(vd.Window)})
+						Similarity: vd.Similarity, Seconds: sp.seconds, Clip: clip, NoProfile: !known})
 				}
 				continue
 			}
@@ -439,11 +494,43 @@ func loadSavedCached(dir string) (*diarize.Prepared, diarize.StreamInfo, error) 
 	return p, info, nil
 }
 
+// voiceStore is the built-in engine's profiles for a speaker model, for
+// the tools only it has; an error when it isn't the engine in use.
 func (a *App) voiceStore(model string) (*voices.Store, error) {
 	if model == "" {
 		return nil, fmt.Errorf("no speaker model given")
 	}
-	return diarize.VoiceStore(a.config().Meeting, model)
+	e, err := a.voiceEngine()
+	if err != nil {
+		return nil, err
+	}
+	if e == nil {
+		return nil, diarize.ErrVoiceRecognitionOff
+	}
+	local, ok := e.(*voices.Engine)
+	if !ok {
+		return nil, fmt.Errorf("the %q voice recognition engine can't do that", a.config().Meeting.VoiceEngine())
+	}
+	return local.Store(model)
+}
+
+// voiceDirectory is the engine in use's list of people, if it keeps one.
+func (a *App) voiceDirectory(model string) (voiceid.Directory, error) {
+	if model == "" {
+		return nil, fmt.Errorf("no speaker model given")
+	}
+	e, err := a.voiceEngine()
+	if err != nil {
+		return nil, err
+	}
+	if e == nil {
+		return nil, diarize.ErrVoiceRecognitionOff
+	}
+	d, ok := e.(voiceid.Directory)
+	if !ok {
+		return nil, fmt.Errorf("the %q voice recognition engine doesn't list the people it knows", a.config().Meeting.VoiceEngine())
+	}
+	return d, nil
 }
 
 // RenameVoice renames a profile.
@@ -451,20 +538,20 @@ func (a *App) RenameVoice(model, id, name string) error {
 	if name == "" {
 		return fmt.Errorf("a name is needed")
 	}
-	s, err := a.voiceStore(model)
+	d, err := a.voiceDirectory(model)
 	if err != nil {
 		return err
 	}
-	return s.Rename(id, name)
+	return d.Rename(context.Background(), model, id, name)
 }
 
 // MergeVoices makes two profiles one person, under into's name.
 func (a *App) MergeVoices(model, into, from string) error {
-	s, err := a.voiceStore(model)
+	d, err := a.voiceDirectory(model)
 	if err != nil {
 		return err
 	}
-	return s.Merge(into, from)
+	return d.Merge(context.Background(), model, into, from)
 }
 
 // KeepVoicesApart records that two profiles are different people.
@@ -478,18 +565,21 @@ func (a *App) KeepVoicesApart(model, x, y string) error {
 
 // ForgetVoice deletes a profile.
 func (a *App) ForgetVoice(model, id string) error {
-	s, err := a.voiceStore(model)
+	d, err := a.voiceDirectory(model)
 	if err != nil {
 		return err
 	}
-	return s.Forget(id)
+	return d.Forget(context.Background(), model, id)
 }
 
-// LearnVoicesFromSavedSessions teaches the profiles from every saved
+// LearnVoicesFromSavedSessions teaches voice recognition from every saved
 // meeting with fingerprints (as `tomoe voices learn` does), returning how
-// many people it learnt.
+// many people it learnt. ErrVoiceRecognitionOff if no engine is picked.
 func (a *App) LearnVoicesFromSavedSessions() (int, error) {
 	a.fixSignals()
+	if a.config().Meeting.VoiceEngine() == "" {
+		return 0, diarize.ErrVoiceRecognitionOff
+	}
 	list, err := a.store.List()
 	if err != nil {
 		return 0, err
@@ -514,16 +604,16 @@ func (a *App) LearnVoicesFromSavedSessions() (int, error) {
 	return len(people), nil
 }
 
-// learnNamedLater teaches the profiles from a saved meeting after the
-// user named a speaker in it, if profiles are on.
+// learnNamedLater teaches voice recognition from a saved meeting after
+// the user named a speaker in it, if an engine is picked.
 func (a *App) learnNamedLater(sess *session.Session) {
-	if !a.config().Meeting.VoiceProfiles {
+	if a.config().Meeting.VoiceEngine() == "" {
 		return
 	}
 	go func() {
 		dir := filepath.Join(config.SessionDir(), sess.ID)
 		if _, err := diarize.LearnSaved(a.config().Meeting, dir, sess, savedHints(dir, sess, a.config().Meeting.SnapReadsToInvitees)); err != nil {
-			fmt.Printf("session %s: voice profiles not updated: %v\n", sess.ID, err)
+			fmt.Printf("session %s: voice recognition not updated: %v\n", sess.ID, err)
 		}
 	}()
 }
@@ -591,12 +681,12 @@ func (a *App) cutVoiceClip(clip VoiceClip) ([]byte, error) {
 // unforgetVoice lets a name the user just gave be learnt again, if it
 // was forgotten.
 func (a *App) unforgetVoice(name string) {
-	stores, err := a.voiceStores()
-	if err != nil {
+	e, err := a.voiceEngine()
+	if err != nil || e == nil {
 		return
 	}
-	for _, s := range stores {
-		_ = s.Unforget(name)
+	for _, m := range models.SpeakerModels {
+		_, _ = e.Learn(context.Background(), voiceid.Meeting{Model: m.ID, Named: []string{name}})
 	}
 }
 
@@ -612,8 +702,8 @@ func (a *App) correctVoiceName(sess *session.Session, label, name string) {
 			continue
 		}
 		if !diarize.SameName(vn.Name, name) {
-			if err := a.rejectVoice(sess, vn, label); err != nil {
-				fmt.Printf("session %s: couldn't record a wrong voice name: %v\n", sess.ID, err)
+			if err := a.rejectVoice(sess, vn, label); err != nil && !errors.Is(err, diarize.ErrVoiceRecognitionOff) {
+				fmt.Printf("session %s: voice recognition: %v\n", sess.ID, err)
 			}
 		}
 	}
@@ -631,9 +721,16 @@ func dropVoiceDoubt(sess *session.Session, label string) {
 	sess.VoiceDoubts = kept
 }
 
-// rejectVoice records that the voice labeled label in sess isn't vn's
-// profile's person. Call before relabeling the lines.
+// rejectVoice tells voice recognition that the voice labeled label in
+// sess isn't vn's profile's person. Call before relabeling the lines.
 func (a *App) rejectVoice(sess *session.Session, vn session.VoiceName, label string) error {
+	engine, err := a.voiceEngine()
+	if err != nil {
+		return err
+	}
+	if engine == nil {
+		return diarize.ErrVoiceRecognitionOff
+	}
 	p, info, err := loadSavedCached(filepath.Join(config.SessionDir(), sess.ID))
 	if err != nil {
 		return err
@@ -647,11 +744,9 @@ func (a *App) rejectVoice(sess *session.Session, vn session.VoiceName, label str
 	if len(learned) == 0 {
 		return fmt.Errorf("no fingerprints for %q", label)
 	}
-	store, err := a.voiceStore(vn.Model)
-	if err != nil {
-		return err
-	}
-	return store.Reject(vn.Profile, sess.ID, sess.CreatedAt, learned[0].Voice)
+	_, err = engine.Learn(context.Background(), voiceid.Meeting{Model: vn.Model, Session: sess.ID, At: sess.CreatedAt,
+		NotThem: []voiceid.NotThem{{Profile: vn.Profile, Voice: learned[0].Voice}}})
+	return err
 }
 
 // personLabel is the anonymous part of a label: "Person 3" of

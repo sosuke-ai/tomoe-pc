@@ -15,7 +15,7 @@ type Session struct {
 	Segments  []Segment `json:"segments"`
 	AudioPath string    `json:"audio_path,omitempty"`
 	// VoiceNames are the speakers voice profiles named in this meeting
-	// (MeetingConfig.VoiceProfiles), for reviewing them.
+	// (voice recognition, MeetingConfig.VoiceEngine), for reviewing them.
 	VoiceNames []VoiceName `json:"voice_names,omitempty"`
 	// VoiceDoubts are speakers the meeting window named whose voice
 	// sounds a little like someone else, to check.

@@ -6,20 +6,20 @@ import (
 	"strconv"
 
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
-	"github.com/sosuke-ai/tomoe-pc/internal/voices"
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
 // Rediarizing a saved meeting names its speakers as a meeting recorded
 // today would be: the saved fingerprints clustered again (splitting a
-// meeting room's voices when that's on), named from voice profiles and the
-// meeting window's reads (see callVoices). Lines keep their text and timing (they
+// meeting room's voices when that's on), named by voice recognition (when
+// an engine is picked) and the meeting window's reads (see callVoices). Lines keep their text and timing (they
 // aren't split again); names the user gave stay.
 
 // RediarizeOptions are how a saved meeting is rediarized.
 type RediarizeOptions struct {
 	RoomSplit                bool
 	RoomThreshold, RoomMerge float64
-	Voices                   *voices.Store // nil: no voice profiles
+	Voices                   voiceid.Engine // nil: no voice recognition
 }
 
 // RediarizeChange is speech whose speaker's name changed.
@@ -35,7 +35,7 @@ type RediarizeResult struct {
 	// the mic) has a person's name, in seconds, of Speech.
 	NamedBefore, NamedAfter, Speech float64
 	Changes                         []RediarizeChange // by name, most speech first
-	VoiceNamed                      int               // speakers named from profiles
+	VoiceNamed                      int               // speakers named by voice
 	VoiceOverWindow                 int               // of those, ones the window named someone else
 }
 
@@ -73,7 +73,7 @@ func Rediarize(dir string, sess *session.Session, hints []Hint, o RediarizeOptio
 	}
 	var call voiceCall
 	if o.Voices != nil {
-		vs := map[int]voices.Voice{}
+		vs := map[int]voiceid.Voice{}
 		for i, c := range cl {
 			if c >= 0 {
 				v := vs[c]
@@ -81,7 +81,7 @@ func Rediarize(dir string, sess *session.Session, hints []Hint, o RediarizeOptio
 				vs[c] = v
 			}
 		}
-		call = callVoices(o.Voices, vs, names, func(name string) bool {
+		call = callVoices(recognizer{o.Voices, info.Model}, vs, names, func(name string) bool {
 			for n := range given {
 				if SameName(n, name) {
 					return true

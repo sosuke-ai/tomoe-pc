@@ -5,12 +5,14 @@ import (
 	"os"
 	"reflect"
 	"slices"
+	"strings"
 
 	wailsRuntime "github.com/wailsapp/wails/v2/pkg/runtime"
 
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/hotkey"
 	"github.com/sosuke-ai/tomoe-pc/internal/models"
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
 // supportedLanguages are the session languages an engine exists for (see
@@ -45,6 +47,9 @@ func (a *App) ApplySettings(cfg config.Config) (*ApplyResult, error) {
 	if err := validateSettings(next); err != nil {
 		return nil, err
 	}
+	// voice_profiles = true alone is the local engine: saved as
+	// voice_recognition, with voice_profiles kept in step for older builds.
+	next.Meeting.SetVoiceEngine(next.Meeting.VoiceEngine())
 
 	a.mu.Lock()
 	if a.cfg == nil {
@@ -208,8 +213,8 @@ func planApply(old, next *config.Config) applyPlan {
 	if old.Meeting.RefineSpeakerCuts != next.Meeting.RefineSpeakerCuts {
 		p.later = append(p.later, "Refining speaker cuts")
 	}
-	if old.Meeting.VoiceProfiles != next.Meeting.VoiceProfiles {
-		p.later = append(p.later, "Voice profiles")
+	if old.Meeting.VoiceEngine() != next.Meeting.VoiceEngine() {
+		p.later = append(p.later, "Voice recognition")
 	}
 	if old.Meeting.VideoHintWindow != next.Meeting.VideoHintWindow {
 		p.later = append(p.later, "Video hint window (the hint timeline switches it at once)")
@@ -280,6 +285,9 @@ func validateSettings(c *config.Config) error {
 	mt := c.Meeting
 	if _, ok := models.SpeakerModelByID(mt.SpeakerModel); !ok && mt.SpeakerModel != models.SpeakerModelAuto && mt.SpeakerModel != "" {
 		return fmt.Errorf("unknown speaker model %q", mt.SpeakerModel)
+	}
+	if e := mt.VoiceEngine(); e != "" && !voiceid.Registered(e) {
+		return fmt.Errorf("unknown voice recognition engine %q (there are: %s)", e, strings.Join(voiceid.Engines(), ", "))
 	}
 	if mt.SpeakerThreshold <= 0 || mt.SpeakerThreshold > 1 {
 		return fmt.Errorf("speaker threshold must be above 0 and at most 1")

@@ -17,7 +17,7 @@ import (
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 	"github.com/sosuke-ai/tomoe-pc/internal/speaker"
 	"github.com/sosuke-ai/tomoe-pc/internal/toolpath"
-	"github.com/sosuke-ai/tomoe-pc/internal/voices"
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
 // Refining speaker cuts. Where two people talk back to back, a line is cut
@@ -80,7 +80,7 @@ func RefineCuts(dir string, sess *session.Session, embedderPath string, rp Refin
 		}
 	}
 	sort.Slice(order, func(a, b int) bool { return segs[order[a]].StartTime < segs[order[b]].StartTime })
-	byLabel := map[string]voices.Voice{}
+	byLabel := map[string]voiceid.Voice{}
 	for _, l := range VoicesFromSpeakers(p, info.Offset, SpeakerAt(segs, func(label string) string { return label })) {
 		byLabel[l.Name] = l.Voice
 	}
@@ -107,7 +107,7 @@ func RefineCuts(dir string, sess *session.Session, embedderPath string, rp Refin
 			continue
 		}
 		va, vb := byLabel[a.Speaker], byLabel[b.Speaker]
-		alike := voices.Similarity(va.Centroid(), vb.Centroid())
+		alike := voiceid.Similarity(va.Centroid(), vb.Centroid())
 		if va.N < 8 || vb.N < 8 || alike >= rp.MaxAlike {
 			if refineDebug {
 				fmt.Printf("refine %.2f: skipped (fingerprints %d/%d, alike %.2f)\n", b.StartTime, va.N, vb.N, alike)
@@ -183,7 +183,7 @@ func meetingTrack(ffmpeg, path string, t0, n float64) []float32 {
 // changeAt finds where voice a gives way to voice b near cut, from short
 // fingerprints of audio (which starts at session time t0): the split with
 // the most of a's voice before it and of b's after.
-func changeAt(emb *speaker.Embedder, audio []float32, t0, cut float64, a, b voices.Voice, rp RefineParams) (float64, bool) {
+func changeAt(emb *speaker.Embedder, audio []float32, t0, cut float64, a, b voiceid.Voice, rp RefineParams) (float64, bool) {
 	ca, cb := a.Centroid(), b.Centroid()
 	var ts, ss []float64
 	for c := cut - rp.Span; c <= cut+rp.Span+1e-9; c += rp.Hop {
@@ -208,7 +208,7 @@ func changeAt(emb *speaker.Embedder, audio []float32, t0, cut float64, a, b voic
 			e[i] = float32(float64(e[i]) / n)
 		}
 		ts = append(ts, c)
-		ss = append(ss, voices.Similarity(e, cb)-voices.Similarity(e, ca))
+		ss = append(ss, voiceid.Similarity(e, cb)-voiceid.Similarity(e, ca))
 	}
 	if len(ts) < 3 {
 		return 0, false

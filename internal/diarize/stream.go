@@ -8,7 +8,7 @@ import (
 
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 	"github.com/sosuke-ai/tomoe-pc/internal/speaker"
-	"github.com/sosuke-ai/tomoe-pc/internal/voices"
+	"github.com/sosuke-ai/tomoe-pc/voiceid"
 )
 
 // StreamConfig configures a Stream.
@@ -63,8 +63,8 @@ type Timeline struct {
 	Through float64
 	Final   bool
 	// Voices is each speaker's fingerprints (by stable ID), for naming
-	// them from voice profiles.
-	Voices map[int]voices.Voice
+	// them by voice (see package voiceid).
+	Voices map[int]voiceid.Voice
 }
 
 // Stream diarizes audio as it arrives: segmentation and embeddings for
@@ -453,7 +453,7 @@ func (s *Stream) recluster(final bool) Timeline {
 			clusters = p.AbsorbSmallClusters(clusters, s.cfg.Params, s.cfg.MinSpeakerSeconds)
 		}
 		ids := s.stable.Assign(pairs, clusters)
-		tl.Voices = map[int]voices.Voice{}
+		tl.Voices = map[int]voiceid.Voice{}
 		for i, c := range clusters {
 			if c < 0 {
 				continue

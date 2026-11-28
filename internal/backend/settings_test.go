@@ -41,6 +41,10 @@ func TestPlanApply(t *testing.T) {
 			func(p applyPlan) bool { return slices.Contains(p.later, "Audio devices") && !p.reloadEngines }},
 		{"output applies later", func(c *config.Config) { c.Output.AutoPaste = false },
 			func(p applyPlan) bool { return slices.Contains(p.later, "Dictation output") }},
+		{"voice recognition applies later", func(c *config.Config) { c.Meeting.VoiceRecognition = "local" },
+			func(p applyPlan) bool { return slices.Contains(p.later, "Voice recognition") }},
+		{"voice_profiles is voice recognition", func(c *config.Config) { c.Meeting.VoiceProfiles = true },
+			func(p applyPlan) bool { return slices.Contains(p.later, "Voice recognition") }},
 	}
 	for _, c := range cases {
 		next := config.DefaultConfig()
@@ -78,6 +82,7 @@ func TestValidateSettings_Rejects(t *testing.T) {
 		{func(c *config.Config) { c.Meeting.MinAssignDuration = -1 }, "Minimum assign duration"},
 		{func(c *config.Config) { c.Meeting.VideoHintCheckInterval = 0 }, "look intervals"},
 		{func(c *config.Config) { c.Output.SilenceTimeout = -1 }, "silence timeout"},
+		{func(c *config.Config) { c.Meeting.VoiceRecognition = "acme" }, "unknown voice recognition engine"},
 	}
 	for _, c := range cases {
 		cfg := config.DefaultConfig()
@@ -112,5 +117,15 @@ func TestLeaseEngines_BlockedWhileReconfiguring(t *testing.T) {
 	a.reconfiguring = true
 	if _, _, err := a.leaseEnginesLocked("test"); err != errApplyingSettings {
 		t.Errorf("lease while reconfiguring: got %v, want errApplyingSettings", err)
+	}
+}
+
+func TestValidateSettings_VoiceRecognition(t *testing.T) {
+	for _, name := range []string{"", "none", "local"} {
+		cfg := config.DefaultConfig()
+		cfg.Meeting.VoiceRecognition = name
+		if err := validateSettings(cfg); err != nil {
+			t.Errorf("voice_recognition = %q rejected: %v", name, err)
+		}
 	}
 }
