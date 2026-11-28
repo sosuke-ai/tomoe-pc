@@ -17,6 +17,7 @@ const formats = [
   { id: 'markdown', label: 'Markdown (.md)', desc: 'Formatted text with speaker labels' },
   { id: 'text', label: 'Plain Text (.txt)', desc: 'Simple text format' },
   { id: 'srt', label: 'SRT Subtitles (.srt)', desc: 'Standard subtitle format' },
+  { id: 'vtt', label: 'WebVTT (.vtt)', desc: 'Captions with speaker voice tags, as Teams writes them' },
 ];
 
 export default function ExportDialog({ sessionId, onClose }: Props) {

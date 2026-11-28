@@ -957,6 +957,8 @@ func (a *App) ExportSession(id, format string) (string, error) {
 		err = session.ExportPlainText(sess, w)
 	case "srt":
 		err = session.ExportSRT(sess, w)
+	case "vtt":
+		err = session.ExportVTT(sess, w, session.VTTOptions{YourName: a.yourName(), Note: true})
 	default:
 		return "", fmt.Errorf("unsupported format: %s", format)
 	}
