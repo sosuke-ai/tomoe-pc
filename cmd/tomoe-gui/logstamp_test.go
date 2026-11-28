@@ -34,7 +34,7 @@ func TestStampLinesPieces(t *testing.T) {
 	for _, p := range []string{"session 1: ", "saving", "\n", "next\n"} {
 		_, _ = pw.Write([]byte(p))
 	}
-	pw.Close()
+	_ = pw.Close()
 	<-done
 	want := "2026-11-09 09:30:00.000 session 1: saving\n2026-11-09 09:30:00.000 next\n"
 	if b.String() != want {

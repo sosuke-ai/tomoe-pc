@@ -77,7 +77,7 @@ func executableRpaths(exe, exeDir string) []string {
 	}
 	var out []string
 	if f, err := macho.Open(exe); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		for _, l := range f.Loads {
 			if r, ok := l.(*macho.Rpath); ok {
 				out = append(out, resolve(r.Path))
@@ -86,7 +86,7 @@ func executableRpaths(exe, exeDir string) []string {
 		return out
 	}
 	if f, err := elf.Open(exe); err == nil {
-		defer f.Close()
+		defer func() { _ = f.Close() }()
 		for _, tag := range []elf.DynTag{elf.DT_RUNPATH, elf.DT_RPATH} {
 			vals, _ := f.DynString(tag)
 			for _, v := range vals {

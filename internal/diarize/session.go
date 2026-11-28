@@ -531,8 +531,10 @@ func (d *SessionDiarizer) Finish(dir string) error {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
 	if err := gob.NewEncoder(f).Encode(d.stream.Prepared()); err != nil {
+		fmt.Printf("session %s: couldn't save fingerprints: %v\n", id, err)
+	}
+	if err := f.Close(); err != nil {
 		fmt.Printf("session %s: couldn't save fingerprints: %v\n", id, err)
 	}
 	// What replaying the fingerprints needs besides them: where the

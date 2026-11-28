@@ -153,7 +153,7 @@ func (a *App) downloadModels(id string) (string, error) {
 	cfg := a.cfg
 	a.mu.Unlock()
 	if cfg == nil {
-		return "", fmt.Errorf("Tomoe is still starting up")
+		return "", fmt.Errorf("Tomoe is still starting up") //nolint:staticcheck // ST1005: shown to the user; "Tomoe" is a proper noun
 	}
 	progress := func(step string, downloaded, total int64) {
 		wailsRuntime.EventsEmit(a.ctx, "tools:progress", ToolProgressEvent{ID: id, Message: step, Downloaded: downloaded, Total: total})
@@ -266,7 +266,7 @@ func wantsBengali(cfg *config.Config) bool {
 
 // runStreaming runs cmd, reporting each line of its output as a
 // tools:progress message for id.
-func (a *App) runStreaming(id string, cmd *exec.Cmd) error {
+func (a *App) runStreaming(id string, cmd *exec.Cmd) error { //nolint:unused // called from tools_darwin.go only
 	pr, pw := io.Pipe()
 	cmd.Stdout, cmd.Stderr = pw, pw
 	if err := cmd.Start(); err != nil {

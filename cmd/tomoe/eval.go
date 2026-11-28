@@ -314,7 +314,7 @@ func runEval(opts evalOptions) error {
 		return err
 	}
 	ref, err := eval.ParseTeamsTranscript(f, fullSecs)
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return fmt.Errorf("parsing reference: %w", err)
 	}
@@ -950,7 +950,7 @@ func writeEvalOutputs(dir string, r *evalReport, ref *eval.Reference, initial, r
 			}
 		}
 		labels := run.final
-		mapping := map[string]string{}
+		var mapping map[string]string
 		if run.SpeakersFinal != nil {
 			mapping = run.SpeakersFinal.Mapping
 		} else {

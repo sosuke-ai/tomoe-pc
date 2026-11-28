@@ -58,13 +58,6 @@ const (
 // "Zoom Workplace", is the home screen).
 const zoomMeetingWindow = "Zoom Meeting"
 
-// zoomTiles finds the call window and its tiles among elems (in tree
-// order, each window followed by its contents).
-func zoomTiles(elems []axtree.Element) (win axtree.Rect, tiles []Tile, layout string, ok bool) {
-	win, tiles, layout, _, ok = zoomWindow(elems)
-	return win, tiles, layout, ok
-}
-
 // zoomWindow reads everything a look uses from the call window: its box,
 // tiles, layout and the shared screen's box (nil when nothing is shared).
 func zoomWindow(elems []axtree.Element) (win axtree.Rect, tiles []Tile, layout string, share *axtree.Rect, ok bool) {

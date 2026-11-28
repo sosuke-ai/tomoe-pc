@@ -61,7 +61,7 @@ func loadFrame(dir string) ([]byte, int, int, error) {
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	img, _, err := image.Decode(f)
 	if err != nil {
 		return nil, 0, 0, err

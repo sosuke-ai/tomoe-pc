@@ -191,7 +191,7 @@ func preparedDiarization(segModel, embModel string, samples []float32, workers, 
 		if f, err := os.Open(path); err == nil {
 			var p diarize.Prepared
 			err := gob.NewDecoder(f).Decode(&p)
-			f.Close()
+			_ = f.Close()
 			if err == nil {
 				fmt.Println("Diarization segmentation and embeddings loaded from cache")
 				return &p, nil
@@ -210,7 +210,9 @@ func preparedDiarization(segModel, embModel string, samples []float32, workers, 
 			if err := gob.NewEncoder(f).Encode(p); err != nil {
 				fmt.Printf("Note: couldn't cache prepared diarization: %v\n", err)
 			}
-			f.Close()
+			if err := f.Close(); err != nil {
+				fmt.Printf("Note: couldn't cache prepared diarization: %v\n", err)
+			}
 		}
 	}
 	return p, nil

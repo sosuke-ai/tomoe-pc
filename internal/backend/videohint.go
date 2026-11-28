@@ -169,7 +169,7 @@ func (a *App) SetHintWindow(app string) error {
 	a.mu.Lock()
 	if a.cfg == nil {
 		a.mu.Unlock()
-		return fmt.Errorf("Tomoe is still starting up")
+		return fmt.Errorf("Tomoe is still starting up") //nolint:staticcheck // ST1005: shown to the user; "Tomoe" is a proper noun
 	}
 	next := *a.cfg
 	next.Meeting.VideoHintWindow = app

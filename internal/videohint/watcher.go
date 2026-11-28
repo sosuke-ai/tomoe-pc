@@ -638,7 +638,7 @@ func speakerView(fr *frame) bool {
 	mean := sum / float64(n)
 	flat := sq/float64(n)-mean*mean < 4
 	stageDark := mean > stageBackground-8 && mean < stageBackground+8
-	return !(flat && stageDark)
+	return !flat || !stageDark
 }
 
 // stageBackground is the brightness of Teams' dark stage background.

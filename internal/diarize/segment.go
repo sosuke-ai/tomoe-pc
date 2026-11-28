@@ -39,7 +39,7 @@ func newSegmenter(modelPath string, threads int) (*segmenter, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reading segmentation model metadata: %w", err)
 	}
-	defer md.Destroy()
+	defer func() { _ = md.Destroy() }()
 	read := func(key string) (int, error) {
 		v, ok, err := md.LookupCustomMetadataMap(key)
 		if err != nil || !ok {
@@ -67,7 +67,7 @@ func newSegmenter(modelPath string, threads int) (*segmenter, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer opts.Destroy()
+	defer func() { _ = opts.Destroy() }()
 	if threads > 0 {
 		_ = opts.SetIntraOpNumThreads(threads)
 		_ = opts.SetInterOpNumThreads(1)
@@ -78,13 +78,13 @@ func newSegmenter(modelPath string, threads int) (*segmenter, error) {
 	}
 	s := &segmenter{sess: sess, meta: m}
 	if s.powerset, err = powersetMapping(m.NumClasses, m.NumSpeakers, m.PowersetMaxClasses); err != nil {
-		sess.Destroy()
+		_ = sess.Destroy()
 		return nil, err
 	}
 	return s, nil
 }
 
-func (s *segmenter) close() { s.sess.Destroy() }
+func (s *segmenter) close() { _ = s.sess.Destroy() }
 
 // powersetMapping maps each powerset class to its active local speakers:
 // class 0 is silence, then each speaker alone, then each pair (see
@@ -191,12 +191,12 @@ func (s *segmenter) runBatch(samples []float32, starts []int, from, to int, labe
 	if err != nil {
 		return err
 	}
-	defer x.Destroy()
+	defer func() { _ = x.Destroy() }()
 	outputs := []ort.Value{nil}
 	if err := s.sess.Run([]ort.Value{x}, outputs); err != nil {
 		return fmt.Errorf("segmentation: %w", err)
 	}
-	defer outputs[0].Destroy()
+	defer func() { _ = outputs[0].Destroy() }()
 	y, ok := outputs[0].(*ort.Tensor[float32])
 	if !ok {
 		return fmt.Errorf("segmentation: unexpected output type %T", outputs[0])

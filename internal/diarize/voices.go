@@ -223,7 +223,7 @@ func LoadSaved(dir string) (*Prepared, StreamInfo, error) {
 	if err != nil {
 		return nil, info, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var p Prepared
 	if err := gob.NewDecoder(f).Decode(&p); err != nil {
 		return nil, info, err

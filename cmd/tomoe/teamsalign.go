@@ -286,7 +286,7 @@ func backupSessionFile(dir string, now time.Time) (string, error) {
 		return "", err
 	}
 	if _, err := f.Write(orig); err != nil {
-		f.Close()
+		_ = f.Close()
 		return "", err
 	}
 	return path, f.Close()
@@ -506,7 +506,7 @@ func importTeamsVTT(store *session.Store, sess *session.Session, path string, qu
 		return err
 	}
 	turns, err := session.ParseTeamsVTT(f)
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}

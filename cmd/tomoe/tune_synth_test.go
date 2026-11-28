@@ -51,7 +51,7 @@ func TestTuneSynthetic(t *testing.T) {
 	}
 	f, _ := os.Open(refPath)
 	ref, _ := eval.ParseTeamsTranscript(f, float64(len(samples))/16000)
-	f.Close()
+	_ = f.Close()
 
 	t.Setenv("XDG_DATA_HOME", t.TempDir())
 	store := session.NewStore(config.SessionDir())
@@ -62,12 +62,18 @@ func TestTuneSynthetic(t *testing.T) {
 	}
 	dir := filepath.Join(config.SessionDir(), sess.ID)
 	g, _ := os.Create(filepath.Join(dir, "diarization.gob"))
-	gob.NewEncoder(g).Encode(prep)
-	g.Close()
+	if err := gob.NewEncoder(g).Encode(prep); err != nil {
+		t.Fatal(err)
+	}
+	if err := g.Close(); err != nil {
+		t.Fatal(err)
+	}
 	params := diarize.DefaultParams()
 	params.Threshold, params.MergeSimilarity = en.StreamThreshold, en.StreamMerge
 	info, _ := json.Marshal(diarize.StreamInfo{Stride: 1, Params: params})
-	os.WriteFile(filepath.Join(dir, "diarization.json"), info, 0o644)
+	if err := os.WriteFile(filepath.Join(dir, "diarization.json"), info, 0o644); err != nil {
+		t.Fatal(err)
+	}
 
 	// Looks every 0.35 s naming whoever the reference has speaking 0.5 s
 	// earlier, 3% of them misread as someone else.
@@ -85,7 +91,9 @@ func TestTuneSynthetic(t *testing.T) {
 			}
 			l.Stage, l.Name, l.Usable, l.Cost.OCR = videohint.StageOCRHit, name, true, 16
 		}
-		log.Write(l)
+		if err := log.Write(l); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := runTune(sess.ID, refPath, filepath.Join(os.Getenv("TUNE_OUT")), 0, true, 2, "", false, ""); err != nil {
 		t.Fatal(err)

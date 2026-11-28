@@ -42,7 +42,7 @@ func (a *App) startLiveFeed(on bool) error {
 	a.mu.Lock()
 	if a.liveFeed != nil { // started concurrently by a settings change
 		a.mu.Unlock()
-		srv.Close()
+		_ = srv.Close()
 		return nil
 	}
 	a.liveFeed = srv

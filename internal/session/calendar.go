@@ -67,7 +67,7 @@ func readGivenTitle(dir string) string {
 	if err != nil {
 		return ""
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxCalendarFileBytes+1))
 	if err != nil || len(data) > maxCalendarFileBytes {
 		return ""
@@ -90,7 +90,7 @@ func readCalendar(dir string) *calendarFile {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxCalendarFileBytes+1))
 	if err != nil || len(data) > maxCalendarFileBytes {
 		return nil

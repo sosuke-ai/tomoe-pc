@@ -81,7 +81,7 @@ func ReadTeamsTranscript(dir string) *TeamsTranscript {
 	if err != nil {
 		return nil
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	data, err := io.ReadAll(io.LimitReader(f, maxTeamsFileBytes+1))
 	if err != nil || len(data) > maxTeamsFileBytes {
 		return nil

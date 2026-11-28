@@ -61,7 +61,7 @@ func OpenDetector(path string) (*Detector, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer opts.Destroy()
+	defer func() { _ = opts.Destroy() }()
 	_ = opts.SetIntraOpNumThreads(1)
 	_ = opts.SetInterOpNumThreads(1)
 	sess, err := ort.NewDynamicAdvancedSession(path, []string{inputs[0].Name}, []string{outputs[0].Name}, opts)
@@ -76,7 +76,7 @@ func (d *Detector) Close() {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	if d.sess != nil {
-		d.sess.Destroy()
+		_ = d.sess.Destroy()
 		d.sess = nil
 	}
 }
@@ -99,7 +99,7 @@ func (d *Detector) Detect(pix []byte, width, height int) ([]Box, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer x.Destroy()
+	defer func() { _ = x.Destroy() }()
 	outputs := []ort.Value{nil}
 	d.mu.Lock()
 	if d.sess == nil {
@@ -111,7 +111,7 @@ func (d *Detector) Detect(pix []byte, width, height int) ([]Box, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ocr: running detector: %w", err)
 	}
-	defer outputs[0].Destroy()
+	defer func() { _ = outputs[0].Destroy() }()
 	probs, ok := outputs[0].(*ort.Tensor[float32])
 	if !ok {
 		return nil, fmt.Errorf("ocr: unexpected detector output type %T", outputs[0])
