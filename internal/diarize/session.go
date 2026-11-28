@@ -39,6 +39,11 @@ type SessionDiarizer struct {
 	// minWords is MeetingConfig.MinSpeakerWords, applied to the final
 	// labels.
 	minWords int
+	// liveFold: fold small speakers while the meeting runs too
+	// (MeetingConfig.LiveFoldSmallSpeakers, livefold.go), at minSeconds
+	// (MeetingConfig.MinSpeakerSeconds) and minWords.
+	liveFold   bool
+	minSeconds float64
 	// shortLines: name short lines from the highlight (ShortLineLabel).
 	shortLines bool
 	// hintFirst: live labels from the meeting window first
@@ -106,7 +111,7 @@ func NewSessionDiarizer(m config.MeetingConfig, status *models.Status, lang stri
 			fmt.Printf("voice profiles off for this meeting: %v\n", err)
 		}
 	}
-	d := &SessionDiarizer{lock: lock, split: m.SplitOnSpeakerChange, minWords: m.MinSpeakerWords, shortLines: m.HighlightShortLines, hintFirst: m.LiveLabelsFromHighlight, opts: opts, liveTo: map[string]string{}, renames: map[int]string{}}
+	d := &SessionDiarizer{lock: lock, split: m.SplitOnSpeakerChange, minWords: m.MinSpeakerWords, liveFold: m.LiveFoldSmallSpeakers, minSeconds: m.MinSpeakerSeconds, shortLines: m.HighlightShortLines, hintFirst: m.LiveLabelsFromHighlight, opts: opts, liveTo: map[string]string{}, renames: map[int]string{}}
 	sc.OnTimeline = d.apply
 	if m.DiarizeRoomSplit {
 		sc.Tiles = d.tileTimeline
@@ -149,6 +154,9 @@ func (d *SessionDiarizer) apply(tl Timeline) {
 		d.lock.Unlock()
 		return
 	}
+	if d.liveFold {
+		tl.Turns = foldSmallSpeakers(tl, tl.Through+d.offset, d.minSeconds, func(k int) bool { return d.renames[k] != "" })
+	}
 	d.timeline = &tl
 	changed := d.relabelLocked()
 	d.lock.Unlock()
@@ -178,14 +186,24 @@ func (d *SessionDiarizer) relabelLocked() []session.Segment {
 	byVoice := d.voiceByLabelLocked()
 	liveTime := map[string]map[string]float64{}
 	var changed []session.Segment
+	want := make([]string, len(segs)) // "": not covered yet
 	for i := range segs {
-		seg := &segs[i]
-		if assigned[i] < 0 || seg.EndTime > through {
+		if assigned[i] < 0 || segs[i].EndTime > through {
 			continue
 		}
-		label := labels[assigned[i]]
-		if l, ok := d.shortLineLabelLocked(*seg); ok {
-			label = l
+		want[i] = labels[assigned[i]]
+		if l, ok := d.shortLineLabelLocked(segs[i]); ok {
+			want[i] = l
+		}
+	}
+	if d.liveFold && !tl.Final {
+		absorbSmallLabels(segs, want, d.minWords, through, d.isRenamedLabel)
+	}
+	for i := range segs {
+		seg := &segs[i]
+		label := want[i]
+		if label == "" {
+			continue
 		}
 		live := seg.LiveLabel()
 		if liveTime[live] == nil {
