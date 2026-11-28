@@ -506,7 +506,7 @@ func importTeamsVTT(store *session.Store, sess *session.Session, path string, qu
 		return err
 	}
 	turns, err := session.ParseTeamsVTT(f)
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return fmt.Errorf("%s: %w", path, err)
 	}
