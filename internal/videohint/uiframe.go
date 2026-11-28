@@ -62,3 +62,12 @@ func (u *uiTracker) update(pix []byte, width, height, scale int, at time.Time) t
 	}
 	return at.Sub(u.since)
 }
+
+// captureScale is a capture's pixels per point: the captured width over
+// the window's width in points, rounded (1 when the latter is unknown).
+func captureScale(pixels, points int) int {
+	if points <= 0 || pixels <= 0 {
+		return 1
+	}
+	return max(1, (pixels+points/2)/points)
+}
