@@ -8,7 +8,13 @@ GOFLAGS     := -v
 GOBIN       := $(shell go env GOPATH)/bin
 INSTALL_DIR := $(GOBIN)
 LINT_VERSION := v2.11.3
-SHERPA_VER   := v1.12.28
+# The sherpa-onnx release install-gpu downloads must be the one go.mod
+# builds against: a different release's GPU libraries crash on the first
+# call (config.EnsureGPULibs refuses them). The GPU archive's name also
+# carries its ONNX Runtime version.
+SHERPA_VER   := $(shell awk '$$1 == "github.com/k2-fsa/sherpa-onnx-go-linux" {print $$2}' go.mod)
+SHERPA_ORT   := 1.28.2
+SHERPA_GPU   := sherpa-onnx-$(SHERPA_VER)-cuda-12.x-cudnn-9.x-onnxruntime$(SHERPA_ORT)-linux-x64-gpu
 TOMOE_LIB    := $(HOME)/.local/share/tomoe/lib
 
 # macOS .app bundle (app-mac, zip-mac, install-gui-mac targets)
@@ -283,16 +289,17 @@ install-gpu: ## Install CUDA toolkit + sherpa-onnx GPU libraries for NVIDIA acce
 	fi
 	@echo "=== Step 2: Downloading sherpa-onnx GPU libraries ($(SHERPA_VER)) ==="
 	mkdir -p $(TOMOE_LIB)
-	@if [ ! -f "$(TOMOE_LIB)/libonnxruntime_providers_cuda.so" ]; then \
+	@if [ "$$(cat $(TOMOE_LIB)/SHERPA_ONNX_VERSION 2>/dev/null)" != "$(SHERPA_VER)" ]; then \
 		echo "Downloading sherpa-onnx $(SHERPA_VER) CUDA 12 release..."; \
-		curl -L "https://github.com/k2-fsa/sherpa-onnx/releases/download/$(SHERPA_VER)/sherpa-onnx-$(SHERPA_VER)-cuda-12.x-cudnn-9.x-linux-x64-gpu.tar.bz2" \
+		curl -fL "https://github.com/k2-fsa/sherpa-onnx/releases/download/$(SHERPA_VER)/$(SHERPA_GPU).tar.bz2" \
 			| tar xjf - --strip-components=2 -C $(TOMOE_LIB) \
-				"sherpa-onnx-$(SHERPA_VER)-cuda-12.x-cudnn-9.x-linux-x64-gpu/lib/libonnxruntime.so" \
-				"sherpa-onnx-$(SHERPA_VER)-cuda-12.x-cudnn-9.x-linux-x64-gpu/lib/libonnxruntime_providers_cuda.so" \
-				"sherpa-onnx-$(SHERPA_VER)-cuda-12.x-cudnn-9.x-linux-x64-gpu/lib/libonnxruntime_providers_shared.so" \
-				"sherpa-onnx-$(SHERPA_VER)-cuda-12.x-cudnn-9.x-linux-x64-gpu/lib/libsherpa-onnx-c-api.so"; \
+				"$(SHERPA_GPU)/lib/libonnxruntime.so" \
+				"$(SHERPA_GPU)/lib/libonnxruntime_providers_cuda.so" \
+				"$(SHERPA_GPU)/lib/libonnxruntime_providers_shared.so" \
+				"$(SHERPA_GPU)/lib/libsherpa-onnx-c-api.so" \
+			&& echo "$(SHERPA_VER)" > $(TOMOE_LIB)/SHERPA_ONNX_VERSION; \
 	else \
-		echo "GPU libraries already present in $(TOMOE_LIB), skipping."; \
+		echo "GPU libraries for sherpa-onnx $(SHERPA_VER) already in $(TOMOE_LIB), skipping."; \
 	fi
 	@echo ""
 	@echo "=== GPU setup complete ==="
