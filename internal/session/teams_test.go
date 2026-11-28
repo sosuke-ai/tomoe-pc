@@ -122,3 +122,24 @@ func TestReadCalendarInvitees(t *testing.T) {
 		t.Errorf("wrong writer: got %v", got)
 	}
 }
+
+func TestInvitees(t *testing.T) {
+	dir := t.TempDir()
+	if got := Invitees(dir, nil); got != nil {
+		t.Errorf("nothing known: %v", got)
+	}
+	// Tomoe's own match first, then the companion app's, each person once.
+	if got := strings.Join(Invitees(dir, []string{"Ada  Lovelace", "Alan Turing", "ada lovelace", " "}), "|"); got != "Ada Lovelace|Alan Turing" {
+		t.Errorf("matched only = %q", got)
+	}
+	body := `{"writer":"musubi","subject":"x","organizer":{"name":"Robin Vale"},"invitees":[{"name":"alan turing"},{"name":"Kai Moreno"}]}`
+	if err := os.WriteFile(filepath.Join(dir, calendarFileName), []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(Invitees(dir, []string{"Ada Lovelace", "Alan Turing"}), "|"); got != "Ada Lovelace|Alan Turing|Robin Vale|Kai Moreno" {
+		t.Errorf("both = %q", got)
+	}
+	if got := strings.Join(Invitees(dir, nil), "|"); got != "Robin Vale|alan turing|Kai Moreno" {
+		t.Errorf("companion app only = %q", got)
+	}
+}

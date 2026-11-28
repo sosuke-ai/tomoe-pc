@@ -60,3 +60,28 @@ func oneLine(s string) string {
 	}
 	return s
 }
+
+// MatchedInvitees are the names of the people invited to the event Tomoe
+// matched session id to (organizer first), or nil: for snapping names read
+// from the meeting window to their spelling (see session.Invitees).
+// Someone known by address only is left out.
+func MatchedInvitees(matches *Store, id string) []string {
+	if matches == nil || id == "" {
+		return nil
+	}
+	m, err := matches.Load(id)
+	if err != nil || m == nil || m.CalendarEvent == nil {
+		return nil
+	}
+	ev := m.CalendarEvent
+	var names []string
+	if ev.Organizer != nil && strings.TrimSpace(ev.Organizer.Name) != "" {
+		names = append(names, ev.Organizer.Name)
+	}
+	for _, p := range ev.Participants {
+		if strings.TrimSpace(p.Name) != "" {
+			names = append(names, p.Name)
+		}
+	}
+	return names
+}

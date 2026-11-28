@@ -14,6 +14,7 @@ import (
 	"sync"
 	"time"
 
+	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
 	"github.com/sosuke-ai/tomoe-pc/internal/diarize"
 	"github.com/sosuke-ai/tomoe-pc/internal/models"
@@ -620,7 +621,8 @@ func (a *App) learnNamedLater(sess *session.Session) {
 
 // savedHints are a saved session's name reads from the meeting window,
 // each snapped to the meeting's invitees' spelling when snap is set (see
-// MeetingConfig.SnapReadsToInvitees).
+// MeetingConfig.SnapReadsToInvitees): the invitees of the calendar event
+// Tomoe matched it to, and the companion app's.
 func savedHints(dir string, sess *session.Session, snap bool) []diarize.Hint {
 	looks, _ := videohint.ReadLooks(dir)
 	var hints []diarize.Hint
@@ -633,7 +635,7 @@ func savedHints(dir string, sess *session.Session, snap bool) []diarize.Hint {
 		}
 	}
 	if snap {
-		diarize.SnapHints(hints, session.ReadCalendarInvitees(dir))
+		diarize.SnapHints(hints, session.Invitees(dir, icalendar.MatchedInvitees(icalendar.DefaultStore(), sess.ID)))
 	}
 	return hints
 }

@@ -102,3 +102,23 @@ func TestSessionTitleLongEventTitle(t *testing.T) {
 		t.Errorf("title of %d runes: %q", n, got)
 	}
 }
+
+func TestMatchedInvitees(t *testing.T) {
+	matches := NewStore(t.TempDir())
+	if got := MatchedInvitees(matches, "s1"); got != nil {
+		t.Errorf("no match: %v", got)
+	}
+	if err := matches.Save(&CachedMatch{SessionID: "s1", CalendarEvent: &calendar.Event{
+		Title:        "Analytical engines",
+		Organizer:    &calendar.Participant{Name: "Ada Lovelace", Email: "ada@example.com"},
+		Participants: []calendar.Participant{{Name: "Ada Lovelace"}, {Email: "alan@example.com"}, {Name: "Grace Hopper"}},
+	}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(MatchedInvitees(matches, "s1"), "|"); got != "Ada Lovelace|Ada Lovelace|Grace Hopper" {
+		t.Errorf("MatchedInvitees = %q (session.Invitees removes the repeat)", got)
+	}
+	if got := MatchedInvitees(nil, "s1"); got != nil {
+		t.Errorf("no store: %v", got)
+	}
+}

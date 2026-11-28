@@ -102,6 +102,30 @@ func readCalendar(dir string) *calendarFile {
 	return &c
 }
 
+// Invitees are the names of the people invited to the meeting in the
+// session folder dir, each once (as one printable line): first those of
+// the event Tomoe matched it to (matched, from Tomoe's own calendar cache;
+// nil when none), then the companion app's calendar.json invitees. Nil
+// when neither knows any.
+func Invitees(dir string, matched []string) []string {
+	var names []string
+	seen := map[string]bool{}
+	for _, list := range [][]string{matched, ReadCalendarInvitees(dir)} {
+		for _, n := range list {
+			name := cleanName(n, maxTeamsSpeaker)
+			if name == "" || seen[strings.ToLower(name)] {
+				continue
+			}
+			seen[strings.ToLower(name)] = true
+			names = append(names, name)
+			if len(names) == maxCalendarPeople {
+				return names
+			}
+		}
+	}
+	return names
+}
+
 // ReadCalendarInvitees is the names of the people invited to the calendar
 // event a session folder's calendar.json matched (the organizer and the
 // invitees, each once, as one printable line), or nil when there is no

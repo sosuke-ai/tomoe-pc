@@ -197,6 +197,10 @@ The app's and the daemon's logs say why a recording matched
 (`calendar: session … is "…" (work; only event at that time, score 30)`),
 and the cached match keeps the reason as `match_reason`.
 
+**Names read from the meeting window** (macOS) are snapped to the spelling
+of the people invited to the matched event, as they are for a companion
+app's `calendar.json` (`[meeting] snap_reads_to_invitees`).
+
 **Which title a meeting goes by:** the first one known from this list.
 
 1. A title you gave it.
