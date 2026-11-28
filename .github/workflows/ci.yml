@@ -67,6 +67,13 @@ jobs:
     with:
       version: ${{ inputs.version || '' }}
 
+  # The transcript plug-ins, built and smoke-tested on every run so the
+  # release's plug-in build is never first tried at release time.
+  plugins:
+    uses: ./.github/workflows/plugins.yml
+    with:
+      version: ${{ inputs.version || '' }}
+
   # macos-15 is Apple silicon (arm64); see build.yml for why not macos-14.
   test-macos:
     runs-on: macos-15

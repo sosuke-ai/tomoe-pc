@@ -65,14 +65,13 @@ jobs:
     with:
       version: ${{ needs.version.outputs.version }}
 
-  # TODO: plugins.yml comes from the transcript-plugins branch and only exists
-  # once that branch and build/mac-test are both merged; until then this job
-  # (and so the whole release) fails at startup. It must upload the artifacts
-  # tomoe-mark-linux-x86_64 and tomoe-mark-macos-arm64, each holding the one
-  # tomoe-mark executable. Pass the version too if plugins.yml takes one.
+  # The transcript plug-ins (tomoe-mark), one executable each in the
+  # artifacts tomoe-mark-linux-x86_64 and tomoe-mark-macos-arm64.
   plugins:
     needs: version
     uses: ./.github/workflows/plugins.yml
+    with:
+      version: ${{ needs.version.outputs.version }}
 
   # Tomoe.app with tomoe-mark at Contents/MacOS/plugins/tomoe-mark, re-signed
   # (ad-hoc, as build.yml signs it) and re-checked.
