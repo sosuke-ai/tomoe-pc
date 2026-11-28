@@ -124,28 +124,40 @@ tomoe session publish <session-id>
     day.
   - `--to mark` picks the plug-in when you have set up several.
 - **Auto mode:** with `auto = true`, the app and the daemon send each meeting
-  after its final save, once speakers are identified. This happens in the
+  once, after its final save, when speakers are identified. This happens in the
   background and never delays saving. A failure is logged, and the meeting stays
-  saved either way. The push happens before you name speakers or rename the
-  meeting, so send it again afterwards to update it.
-- **In the app:** a session's **Export** dialog has a **Send to mark** button
-  (**Resend** once sent; hover to see when). The result shows under the button.
+  saved either way. Auto mode never sends a meeting again: not after you rename
+  it, name its speakers or re-transcribe it. Sending it again is up to you (6).
+- **In the app:** a session's **Export** dialog has a **Send to mark** button.
+  Once the meeting has been sent, it reads **Resend** (hover to see when), with a
+  line saying what resending does. The result shows under the button.
 
 ## 6. Sending again
 
+A meeting goes to each plug-in once. To send it again, after a rename, after
+naming speakers or after re-transcribing, ask for it with `--replace`:
+
+```bash
+tomoe session publish <session-id> --replace
+```
+
+Without `--replace`, a meeting sent before isn't sent again. Tomoe says when it
+was sent and what replacing would do.
+
 Tomoe remembers each push: the copy's id is kept in
-`~/.local/state/tomoe/published/<session-id>/mark.json`. The next push of that
-meeting hands it back to tomoe-mark, which then does one of these:
+`~/.local/state/tomoe/published/<session-id>/mark.json`. Sending again hands it
+back to tomoe-mark, which then does one of these:
 
 - **Unchanged meeting:** Mark returns the copy it already has ("already up to
   date").
 - **Changed meeting** (renamed, re-transcribed, speakers named): the new version
   is uploaded first, then the earlier copy is deleted, so Mark holds one copy per
-  meeting. Shares you made in Mark on the earlier copy don't carry over. Set
+  meeting. Shares you made in Mark on the earlier copy don't carry over, and Mark
+  writes its notes again and sends you their action items again. Set
   `replace = false` to keep the earlier copy instead.
 - **Deleted in Mark:** it is uploaded again.
-- **Taking it back:** `tomoe session unpublish <session-id>` deletes the copy
-  from Mark and forgets the receipt.
+- **Taking it back:** `tomoe session publish <session-id> --remove` deletes the
+  copy from Mark and forgets the receipt. Add `--from mark` to pick one plug-in.
 
 The receipts are kept apart from your sessions: they are local bookkeeping, not
 part of the meeting. If one is lost, a changed meeting sent again becomes a
@@ -195,7 +207,8 @@ When something goes wrong:
 | `Mark refused the sign-in` | Sign in again; check the PAT hasn't expired. |
 | `pat_file … can be read by other users` | `chmod 600` the file. |
 | `nothing was said in this session` | The meeting has no transcribed lines; nothing to send. |
-| `no answer within 2m0s` | Mark or the network is slow: raise `timeout_seconds`, try again. Sending again never duplicates. |
+| `already sent on … (id …)` | Sent before: add `--replace` to send it again (6). |
+| `no answer within 2m0s` | Mark or the network is slow: raise `timeout_seconds` and send it again. A failed push keeps no receipt, so no `--replace` is needed, and the upload key stops a duplicate. |
 | `Tomoe sent no WebVTT … update Tomoe` | Your tomoe-mark is newer than your Tomoe. |
 | `Mark couldn't read the transcript (line N)` | Run `tomoe session export <id> --format vtt` and look at that line; please report it. |
 
@@ -338,7 +351,8 @@ need Python. The venv below is for development and building only:
 
 ```bash
 make plugin-mark-venv     # plugins/mark/.venv from requirements-build.lock: PyPI only, hashes checked
-make plugin-mark          # pytest, then plugins/mark/dist/tomoe-mark, then a smoke test
+make test-plugins         # the plug-in's tests
+make plugin-mark          # the tests, then plugins/mark/dist/tomoe-mark, then a smoke test
 make plugin-mark PLUGIN_VERSION=1.2.0   # the version `tomoe-mark --version` reports
 ```
 

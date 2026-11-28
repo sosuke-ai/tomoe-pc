@@ -39,6 +39,7 @@ If you deleted the transcript in Mark yourself, Mark refuses its old key
 
 ```bash
 make plugin-mark-venv          # plugins/mark/.venv from requirements-build.lock (PyPI only, hashes checked)
+make test-plugins              # pytest
 make plugin-mark               # pytest, PyInstaller build to plugins/mark/dist/tomoe-mark, smoke test
 ```
 
