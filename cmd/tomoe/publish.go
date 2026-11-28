@@ -111,6 +111,7 @@ func publishSessions(ctx context.Context, out, log io.Writer, ids []string, sinc
 	if dryRun {
 		enc := json.NewEncoder(out)
 		enc.SetIndent("", "  ")
+		enc.SetEscapeHTML(false) // for reading: "-->", not "--\u003e"
 		for _, id := range ids {
 			for _, t := range targets {
 				req, err := r.Request(id, t)
