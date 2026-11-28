@@ -256,11 +256,13 @@ clean: ## Remove build artifacts
 
 ## Plug-ins ───────────────────────────────────────────────────────────
 
-.PHONY: plugin-mark-venv plugin-mark
+.PHONY: plugin-mark-venv test-plugins plugin-mark
 
-# The Mark plug-in's development venv, and the version its binary reports
-# (empty: plugins/mark/pyproject.toml's).
+# The Mark plug-in's development venv, the Python the plug-in targets use
+# (CI passes its own), and the version the binary reports (empty:
+# plugins/mark/pyproject.toml's).
 MARK_VENV      ?= plugins/mark/.venv
+PLUGIN_PYTHON  ?= $(abspath $(MARK_VENV))/bin/python
 PLUGIN_VERSION ?=
 
 plugin-mark-venv: ## Make the tomoe-mark dev venv (MARK_VENV) from its hashed lock, from PyPI only
@@ -268,10 +270,12 @@ plugin-mark-venv: ## Make the tomoe-mark dev venv (MARK_VENV) from its hashed lo
 	PIP_CONFIG_FILE=/dev/null $(MARK_VENV)/bin/pip install --index-url https://pypi.org/simple \
 		--require-hashes --no-deps -r plugins/mark/requirements-build.lock
 
-plugin-mark: ## Test and build plugins/mark/dist/tomoe-mark, one self-contained executable
-	@test -x $(MARK_VENV)/bin/python || { echo "no venv at $(MARK_VENV): run 'make plugin-mark-venv'"; exit 1; }
-	cd plugins/mark && $(abspath $(MARK_VENV))/bin/python -m pytest
-	cd plugins/mark && PYTHON=$(abspath $(MARK_VENV))/bin/python ./build.sh $(PLUGIN_VERSION)
+test-plugins: ## Run the plug-ins' tests (Python; never reach Opal)
+	@command -v $(PLUGIN_PYTHON) >/dev/null || { echo "no $(PLUGIN_PYTHON): run 'make plugin-mark-venv'"; exit 1; }
+	cd plugins/mark && $(PLUGIN_PYTHON) -m pytest
+
+plugin-mark: test-plugins ## Test and build plugins/mark/dist/tomoe-mark, one self-contained executable
+	cd plugins/mark && PYTHON=$(PLUGIN_PYTHON) ./build.sh $(PLUGIN_VERSION)
 	cd plugins/mark && ./smoke.sh dist/tomoe-mark $(PLUGIN_VERSION)
 
 ## Model ──────────────────────────────────────────────────────────────
