@@ -75,7 +75,7 @@ func (a *App) PublishSession(sessionID, name string) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	r := &ipublish.Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: ipublish.NewReceipts(ipublish.DefaultReceiptDir())}
+	r := &ipublish.Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: ipublish.NewReceipts(ipublish.DefaultReceiptDir()), YourName: cfg.Output.YourName}
 	results, err := r.Publish(context.Background(), sessionID, targets)
 	if err != nil {
 		return "", err

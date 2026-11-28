@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -35,7 +36,12 @@ func syntheticSession() *session.Session {
 
 func TestFromSession(t *testing.T) {
 	sess := syntheticSession()
-	got := FromSession(nil, "", sess)
+	got := FromSession(nil, "", sess, "")
+	if !strings.HasPrefix(got.Formats.VTT, "WEBVTT\n\nNOTE\nTitle: Teams Meeting 2026-11-13 09:30\n") ||
+		!strings.Contains(got.Formats.VTT, "00:00:00.500 --> 00:00:01.750\n<v You>Shall we start?</v>\n") {
+		t.Errorf("formats.vtt =\n%s", got.Formats.VTT)
+	}
+	got.Formats = publish.Formats{}
 	want := publish.Transcript{
 		SessionID:       sess.ID,
 		Title:           "Teams Meeting 2026-11-13 09:30",
@@ -61,7 +67,7 @@ func TestFromSession(t *testing.T) {
 
 func TestFromSessionEmpty(t *testing.T) {
 	sess := &session.Session{ID: "s-empty", CreatedAt: time.Date(2026, 11, 13, 9, 30, 0, 0, time.UTC)}
-	got := FromSession(nil, "", sess)
+	got := FromSession(nil, "", sess, "")
 	if got.Segments == nil || len(got.Segments) != 0 {
 		t.Errorf("segments = %#v, want an empty list (never null on the wire)", got.Segments)
 	}
@@ -86,7 +92,7 @@ func TestFromSessionCompanionFiles(t *testing.T) {
 	write("calendar.json", `{"writer":"musubi","subject":"Planning  sync","organizer":{"name":"Robin Vale","email":"robin@example.com"},"invitees":[{"name":"Kai Moreno"},{"name":"robin vale"}]}`)
 	write("teams.json", `{"writer":"musubi","source":"teams","subject":"Planning (Teams)","start":"2026-11-13T09:30:00Z","turns":[{"speaker":"Kai Moreno","offset":1,"text":"hi"}]}`)
 
-	got := FromSession(store, dir, sess)
+	got := FromSession(store, dir, sess, "")
 	if got.Title != "Planning sync" || got.CalendarTitle != "Planning sync" {
 		t.Errorf("title %q, calendar title %q: want the calendar's subject", got.Title, got.CalendarTitle)
 	}
@@ -99,7 +105,21 @@ func TestFromSessionCompanionFiles(t *testing.T) {
 
 	// A title the user gave wins over the calendar's.
 	sess.Title, sess.TitleSet = "Our planning", true
-	if got := FromSession(store, dir, sess); got.Title != "Our planning" || got.CalendarTitle != "Planning sync" {
+	if got := FromSession(store, dir, sess, ""); got.Title != "Our planning" || got.CalendarTitle != "Planning sync" {
 		t.Errorf("with the user's title: title %q, calendar title %q", got.Title, got.CalendarTitle)
+	}
+}
+
+func TestFromSessionYourName(t *testing.T) {
+	got := FromSession(nil, "", syntheticSession(), "Robin Vale")
+	if got.Segments[0].Speaker != "Robin Vale" || !got.Segments[0].You || got.Segments[1].Speaker != "Person 2" {
+		t.Errorf("segments = %+v", got.Segments)
+	}
+	if !strings.Contains(got.Formats.VTT, "<v Robin Vale>Shall we start?</v>") {
+		t.Errorf("formats.vtt doesn't name the user:\n%s", got.Formats.VTT)
+	}
+	// The VTT carries the title publishers get (the calendar's, say), not session.json's.
+	if !strings.Contains(got.Formats.VTT, "Title: "+got.Title+"\n") {
+		t.Errorf("formats.vtt title:\n%s", got.Formats.VTT)
 	}
 }

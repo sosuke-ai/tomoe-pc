@@ -6,10 +6,8 @@ package config
 // sent anywhere unless the user adds one.
 //
 //	[[publish]]
-//	name = "mark"
-//	command = ["/home/me/.venvs/tomoe-mark/bin/tomoe-mark"]
+//	name = "mark"   # runs the tomoe-mark that ships with Tomoe
 //	auto = false
-//	settings = { you_name = "Imran Yousuf" }
 type PublishConfig struct {
 	// Name is what the user pushes with (`tomoe session publish <id>
 	// --to <name>`): letters, digits, '-' and '_'.
@@ -19,6 +17,8 @@ type PublishConfig struct {
 	Kind string `toml:"kind,omitempty"`
 	// Command is the executable and its arguments. Tomoe passes the
 	// transcript and Settings on its standard input, never as arguments.
+	// Unset, Tomoe runs tomoe-<name> from the plugins folder beside its
+	// own executable (where it ships its plug-ins), else from PATH.
 	Command []string `toml:"command,omitempty"`
 	// Auto pushes each meeting once it is saved. false (the default): only
 	// when the user runs `tomoe session publish`.

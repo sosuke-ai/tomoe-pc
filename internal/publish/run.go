@@ -45,13 +45,21 @@ func Targets(cfgs []config.PublishConfig, log io.Writer) ([]Target, error) {
 		if kind == "" {
 			kind = KindCommand
 		}
+		command := c.Command
+		if kind == KindCommand && len(command) == 0 {
+			path, err := FindPlugin(c.Name) // a plug-in shipped with Tomoe, or installed
+			if err != nil {
+				return nil, fmt.Errorf("[[publish]] %q: %w", c.Name, err)
+			}
+			command = []string{path}
+		}
 		timeout := time.Duration(c.TimeoutSeconds) * time.Second
 		if timeout <= 0 {
 			timeout = DefaultTimeout
 		}
 		p, err := publish.New(kind, publish.Config{
 			Name:     c.Name,
-			Command:  c.Command,
+			Command:  command,
 			Timeout:  timeout,
 			Settings: c.Settings,
 			Log:      log,
@@ -70,6 +78,8 @@ type Runner struct {
 	// SessionsDir is where sessions are stored (config.SessionDir()).
 	SessionsDir string
 	Receipts    *Receipts
+	// YourName names the user's own lines ([output] your_name).
+	YourName string
 }
 
 // Result is how one push of one session to one target went.
@@ -135,7 +145,7 @@ func (r *Runner) load(id string) (publish.Transcript, error) {
 	if err != nil {
 		return publish.Transcript{}, err
 	}
-	return FromSession(store, filepath.Join(r.SessionsDir, sess.ID), sess), nil
+	return FromSession(store, filepath.Join(r.SessionsDir, sess.ID), sess, r.YourName), nil
 }
 
 // Request is what publishing session id to t would hand a "command"
@@ -291,7 +301,7 @@ func Auto(ctx context.Context, sessionID string, log io.Writer) {
 		_, _ = fmt.Fprintf(log, "publish: not sending session %s: %v\n", sessionID, err)
 		return
 	}
-	r := &Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: NewReceipts(DefaultReceiptDir())}
+	r := &Runner{Targets: targets, SessionsDir: config.SessionDir(), Receipts: NewReceipts(DefaultReceiptDir()), YourName: cfg.Output.YourName}
 	results, err := r.Publish(ctx, sessionID, targets)
 	if err != nil {
 		_, _ = fmt.Fprintf(log, "publish: not sending session %s: %v\n", sessionID, err)

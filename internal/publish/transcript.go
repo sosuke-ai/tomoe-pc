@@ -11,8 +11,9 @@ import (
 
 // FromSession is sess as publishers get it. store and dir (the session's
 // folder) supply what a companion app wrote beside it: the calendar
-// event's subject and invitees, the Teams transcript's subject.
-func FromSession(store *session.Store, dir string, sess *session.Session) publish.Transcript {
+// event's subject and invitees, the Teams transcript's subject. yourName
+// ([output] your_name) names the user's own lines; "" keeps "You".
+func FromSession(store *session.Store, dir string, sess *session.Session, yourName string) publish.Transcript {
 	t := publish.Transcript{
 		SessionID:       sess.ID,
 		Title:           sess.Title,
@@ -50,10 +51,14 @@ func FromSession(store *session.Store, dir string, sess *session.Session) publis
 			continue
 		}
 		start := millis(seg.StartTime)
+		speaker := seg.Speaker
+		if seg.Speaker != "" {
+			speaker = session.SpeakerName(seg, yourName)
+		}
 		out := publish.Segment{
 			StartMS: start,
 			EndMS:   max(millis(seg.EndTime), start),
-			Speaker: seg.Speaker,
+			Speaker: speaker,
 			You:     seg.Source == "mic",
 			Text:    text,
 		}
@@ -61,6 +66,13 @@ func FromSession(store *session.Store, dir string, sess *session.Session) publis
 			out.Language = seg.Language
 		}
 		t.Segments = append(t.Segments, out)
+	}
+
+	var vtt strings.Builder
+	shown := *sess
+	shown.Title = t.Title
+	if session.ExportVTT(&shown, &vtt, session.VTTOptions{YourName: yourName, Note: true}) == nil {
+		t.Formats.VTT = vtt.String()
 	}
 	return t
 }

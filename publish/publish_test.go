@@ -64,6 +64,7 @@ func TestWireNames(t *testing.T) {
 			DurationSeconds: 60, Platform: "Teams", Language: "en",
 			CalendarTitle: "Planning sync", TeamsTitle: "Planning", Attendees: []Person{{Name: "Kai Moreno"}},
 			Segments: []Segment{{StartMS: 1000, EndMS: 2500, Speaker: "You", You: true, Text: "Hello.", Language: "bn"}},
+			Formats:  Formats{VTT: "WEBVTT\n"},
 		},
 	}
 	got, err := json.Marshal(req)
@@ -75,7 +76,8 @@ func TestWireNames(t *testing.T) {
 		`"transcript":{"session_id":"s-1","title":"Planning sync","started_at":"2026-11-13T09:30:00Z","ended_at":"2026-11-13T09:31:00Z",` +
 		`"duration_seconds":60,"platform":"Teams","language":"en","calendar_title":"Planning sync","teams_title":"Planning",` +
 		`"attendees":[{"name":"Kai Moreno"}],` +
-		`"segments":[{"start_ms":1000,"end_ms":2500,"speaker":"You","you":true,"text":"Hello.","language":"bn"}]}}`
+		`"segments":[{"start_ms":1000,"end_ms":2500,"speaker":"You","you":true,"text":"Hello.","language":"bn"}],` +
+		`"formats":{"vtt":"WEBVTT\n"}}}`
 	if string(got) != want {
 		t.Errorf("request JSON:\n got %s\nwant %s", got, want)
 	}

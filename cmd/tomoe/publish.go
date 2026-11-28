@@ -81,6 +81,7 @@ func publishRunner(log io.Writer) (*ipublish.Runner, error) {
 		Targets:     targets,
 		SessionsDir: config.SessionDir(),
 		Receipts:    ipublish.NewReceipts(ipublish.DefaultReceiptDir()),
+		YourName:    cfg.Output.YourName,
 	}, nil
 }
 

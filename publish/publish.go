@@ -78,6 +78,16 @@ type Transcript struct {
 	// Segments are the meeting's lines in time order. Lines with no text
 	// are left out.
 	Segments []Segment `json:"segments"`
+	// Formats are the meeting rendered by Tomoe, ready to upload as they
+	// are.
+	Formats Formats `json:"formats,omitzero"`
+}
+
+// Formats are a transcript as files.
+type Formats struct {
+	// VTT is the transcript as WebVTT: a NOTE with the title and start,
+	// then one cue per line, its speaker in a <v> voice tag.
+	VTT string `json:"vtt,omitempty"`
 }
 
 // Person is someone connected to a meeting.
@@ -91,9 +101,9 @@ type Segment struct {
 	// (StartedAt).
 	StartMS int64 `json:"start_ms"`
 	EndMS   int64 `json:"end_ms"`
-	// Speaker is the name the line is shown with: a person's name, "You"
-	// for the user's own microphone, or a placeholder such as "Person 2"
-	// for someone not yet named.
+	// Speaker is the name the line is shown with: a person's name, the
+	// user's own name ([output] your_name) or "You" for their microphone,
+	// or a placeholder such as "Person 2" for someone not yet named.
 	Speaker string `json:"speaker"`
 	// You marks the user's own lines (their microphone), whatever Speaker
 	// says.
