@@ -31,6 +31,7 @@ func TestShowCalendar(t *testing.T) {
 	  {"event_id":"e1","title":"Analytical engines","start_time":"` + at(10, 0) + `","end_time":"` + at(10, 30) + `","platform":"Teams",
 	   "participants":[{"name":"Ada Lovelace"},{"name":"Alan Turing"}]},
 	  {"event_id":"e2","title":"Lunch talk","start_time":"` + at(12, 0) + `","end_time":"` + at(13, 0) + `","status":"cancelled"},
+	  {"event_id":"e4","title":"Loom demo","start_time":"` + at(10, 0) + `","end_time":"` + at(10, 30) + `","my_response":"declined"},
 	  {"event_id":"e3","title":"Out of office","start_time":"` + at(0, 0) + `","end_time":"` + day.AddDate(0, 0, 1).Format(time.RFC3339) + `","all_day":true}]}`
 	if err := os.WriteFile(plug, []byte("#!/bin/sh\ncat >/dev/null\ncat <<'JSON'\n"+answer+"\nJSON\n"), 0o755); err != nil {
 		t.Fatal(err)
@@ -65,6 +66,7 @@ func TestShowCalendar(t *testing.T) {
 		"10:00-10:30   Analytical engines · Teams · 2 invited",
 		`recorded: 10:01, 25 min  "Analytical engines"  (aaaa0000)`,
 		"Lunch talk · cancelled",
+		"Loom demo · you declined",
 		"all day       Out of office",
 		"Recordings not matched to an event",
 		`15:00, 40 s  "Session 2026-11-28 15:00"  (bbbb0000)`,

@@ -165,6 +165,9 @@ func eventLine(ev calendar.Event) string {
 	case calendar.StatusTentative:
 		parts = append(parts, "tentative")
 	}
+	if ev.MyResponse == calendar.ResponseDeclined {
+		parts = append(parts, "you declined")
+	}
 	return strings.Join(parts, " · ")
 }
 
