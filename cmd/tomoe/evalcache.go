@@ -70,7 +70,7 @@ func openEvalCache(audio []float32, textKey string) (*evalCache, error) {
 			fmt.Printf("Note: ignoring unreadable transcription cache: %v\n", err)
 			c.text = map[string]*transcribe.Result{}
 		}
-		f.Close()
+		_ = f.Close()
 	}
 	return c, nil
 }
@@ -92,7 +92,7 @@ func (c *evalCache) save() error {
 		return err
 	}
 	if err := gob.NewEncoder(f).Encode(c.text); err != nil {
-		f.Close()
+		_ = f.Close()
 		return err
 	}
 	if err := f.Close(); err != nil {

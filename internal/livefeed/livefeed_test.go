@@ -22,7 +22,7 @@ func socketPath(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(dir) })
+	t.Cleanup(func() { _ = os.RemoveAll(dir) })
 	return filepath.Join(dir, "live.sock")
 }
 
@@ -32,7 +32,7 @@ func listen(t *testing.T, opts Options) *Server {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { s.Close() })
+	t.Cleanup(func() { _ = s.Close() })
 	return s
 }
 
@@ -48,7 +48,7 @@ func dial(t *testing.T, s *Server) *reader {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { conn.Close() })
+	t.Cleanup(func() { _ = conn.Close() })
 	sc := bufio.NewScanner(conn)
 	sc.Buffer(make([]byte, 0, 64<<10), 1<<20)
 	return &reader{t: t, conn: conn, sc: sc}
@@ -57,7 +57,7 @@ func dial(t *testing.T, s *Server) *reader {
 // next is the next message, decoded loosely.
 func (r *reader) next() map[string]any {
 	r.t.Helper()
-	r.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = r.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	if !r.sc.Scan() {
 		r.t.Fatalf("no message: %v", r.sc.Err())
 	}
@@ -228,7 +228,7 @@ func TestSlowClientDisconnectedWithoutBlocking(t *testing.T) {
 	waitClients(t, s, 0)
 
 	// The stuck client sees its connection end after what was buffered.
-	stuck.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+	_ = stuck.conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 	for stuck.sc.Scan() {
 	}
 	if err := stuck.sc.Err(); err != nil {
@@ -254,7 +254,7 @@ func TestStaleSocketReplacedAndRemovedOnClose(t *testing.T) {
 		t.Fatal(err)
 	}
 	ln.(*net.UnixListener).SetUnlinkOnClose(false)
-	ln.Close()
+	_ = ln.Close()
 	if _, err := os.Stat(path); err != nil {
 		t.Fatalf("stale socket not left behind: %v", err)
 	}

@@ -24,7 +24,7 @@ func TestLiveFeedSnapshotAndAppliedSegments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 
 	a := NewApp()
 	a.currentSess = &session.Session{
@@ -42,7 +42,7 @@ func TestLiveFeedSnapshotAndAppliedSegments(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer conn.Close()
+	defer func() { _ = conn.Close() }()
 	sc := bufio.NewScanner(conn)
 	type msg struct {
 		Type      string          `json:"type"`
@@ -53,7 +53,7 @@ func TestLiveFeedSnapshotAndAppliedSegments(t *testing.T) {
 	}
 	next := func() msg {
 		t.Helper()
-		conn.SetReadDeadline(time.Now().Add(5 * time.Second))
+		_ = conn.SetReadDeadline(time.Now().Add(5 * time.Second))
 		if !sc.Scan() {
 			t.Fatalf("no message: %v", sc.Err())
 		}

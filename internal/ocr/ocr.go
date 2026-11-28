@@ -58,7 +58,7 @@ func Open(path string) (*Recognizer, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ocr: reading model metadata: %w", err)
 	}
-	defer md.Destroy()
+	defer func() { _ = md.Destroy() }()
 	raw, ok, err := md.LookupCustomMetadataMap("character")
 	if err != nil || !ok {
 		return nil, fmt.Errorf("ocr: model %s has no character list in its metadata", path)
@@ -71,7 +71,7 @@ func Open(path string) (*Recognizer, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer opts.Destroy()
+	defer func() { _ = opts.Destroy() }()
 	_ = opts.SetIntraOpNumThreads(1)
 	_ = opts.SetInterOpNumThreads(1)
 	sess, err := ort.NewDynamicAdvancedSession(path, []string{inputs[0].Name}, []string{outputs[0].Name}, opts)
@@ -98,7 +98,7 @@ func (r *Recognizer) Close() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	if r.sess != nil {
-		r.sess.Destroy()
+		_ = r.sess.Destroy()
 		r.sess = nil
 	}
 }
@@ -115,7 +115,7 @@ func (r *Recognizer) Recognize(pix []byte, width, height int) (string, float64, 
 	if err != nil {
 		return "", 0, err
 	}
-	defer x.Destroy()
+	defer func() { _ = x.Destroy() }()
 	outputs := []ort.Value{nil}
 
 	r.mu.Lock()
@@ -128,7 +128,7 @@ func (r *Recognizer) Recognize(pix []byte, width, height int) (string, float64, 
 	if err != nil {
 		return "", 0, fmt.Errorf("ocr: running model: %w", err)
 	}
-	defer outputs[0].Destroy()
+	defer func() { _ = outputs[0].Destroy() }()
 	probs, ok := outputs[0].(*ort.Tensor[float32])
 	if !ok {
 		return "", 0, fmt.Errorf("ocr: unexpected output type %T", outputs[0])

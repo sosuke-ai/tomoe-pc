@@ -92,7 +92,7 @@ func runTextDiff(arg, refPath, hunksPath string) error {
 		return err
 	}
 	ref, err := eval.ParseTeamsTranscript(f, 1e9)
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return err
 	}
@@ -186,7 +186,6 @@ func runTextDiff(arg, refPath, hunksPath string) error {
 		if err != nil {
 			return err
 		}
-		defer f.Close()
 		w := bufio.NewWriter(f)
 		for _, h := range hunks {
 			if h.Kind != eval.KindMeaningful {
@@ -197,9 +196,13 @@ func runTextDiff(arg, refPath, hunksPath string) error {
 				"before": strings.Join(rw[max(0, h.RefFrom-4):h.RefFrom], " "), "after": strings.Join(rw[h.RefTo:min(len(rw), h.RefTo+4)], " "),
 				"pos": float64(h.RefFrom) / float64(max(1, len(rw))),
 			})
-			fmt.Fprintln(w, string(line))
+			_, _ = fmt.Fprintln(w, string(line)) // a failed write is reported by Flush
 		}
 		if err := w.Flush(); err != nil {
+			_ = f.Close()
+			return err
+		}
+		if err := f.Close(); err != nil {
 			return err
 		}
 	}
@@ -211,7 +214,7 @@ func readSpots(path string) ([]eval.TextSpot, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var spots []eval.TextSpot
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 1<<20), 1<<20)

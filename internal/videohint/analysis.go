@@ -99,7 +99,7 @@ func decodeRegion(path string, scale int) ([]byte, int, int, error) {
 	if err != nil {
 		return nil, 0, 0, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	img, err := jpeg.Decode(f)
 	if err != nil {
 		return nil, 0, 0, err

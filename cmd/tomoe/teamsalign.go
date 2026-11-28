@@ -276,7 +276,7 @@ func backupSessionFile(dir string, now time.Time) (string, error) {
 		return "", err
 	}
 	if _, err := f.Write(orig); err != nil {
-		f.Close()
+		_ = f.Close()
 		return "", err
 	}
 	return path, f.Close()

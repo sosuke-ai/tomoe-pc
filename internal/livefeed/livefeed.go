@@ -181,7 +181,7 @@ func listenPrivate(path string) (net.Listener, error) {
 	if err != nil {
 		return nil, fmt.Errorf("live feed: %w", err)
 	}
-	defer os.RemoveAll(dir)
+	defer func() { _ = os.RemoveAll(dir) }()
 	tmp := filepath.Join(dir, "s")
 	ln, err := net.Listen("unix", tmp)
 	if err != nil {
@@ -191,11 +191,11 @@ func listenPrivate(path string) (net.Listener, error) {
 	// rename that name is gone, so Close removes path itself.
 	ln.(*net.UnixListener).SetUnlinkOnClose(false)
 	if err := os.Chmod(tmp, 0o600); err != nil {
-		ln.Close()
+		_ = ln.Close()
 		return nil, fmt.Errorf("live feed: %w", err)
 	}
 	if err := os.Rename(tmp, path); err != nil {
-		ln.Close()
+		_ = ln.Close()
 		return nil, fmt.Errorf("live feed: %w", err)
 	}
 	return ln, nil
@@ -214,7 +214,7 @@ func removeStale(path string) error {
 		return fmt.Errorf("live feed: %s exists and isn't a socket", path)
 	}
 	if conn, err := net.DialTimeout("unix", path, 200*time.Millisecond); err == nil {
-		conn.Close()
+		_ = conn.Close()
 		return fmt.Errorf("live feed: %s is already being served (is another Tomoe running?)", path)
 	}
 	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -283,7 +283,7 @@ func (s *Server) attachClient(conn net.Conn) {
 		attach(nil, nil)
 	}
 	if c == nil { // closed meanwhile, or the snapshot never attached
-		conn.Close()
+		_ = conn.Close()
 		return
 	}
 	s.writeLoop(c)
@@ -292,7 +292,7 @@ func (s *Server) attachClient(conn net.Conn) {
 // writeLoop writes c's snapshot and then its queue until the queue is
 // closed (dropped or server closed) or a write fails (client gone).
 func (s *Server) writeLoop(c *client) {
-	defer c.conn.Close()
+	defer func() { _ = c.conn.Close() }()
 	if _, err := c.conn.Write(c.snapshot); err != nil {
 		s.drop(c)
 		return
@@ -320,7 +320,7 @@ func (s *Server) dropLocked(c *client) {
 	}
 	delete(s.clients, c)
 	close(c.ch)
-	c.conn.Close()
+	_ = c.conn.Close()
 }
 
 // Session sends a session message (state is StateStarted, StateStopped

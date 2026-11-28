@@ -314,7 +314,7 @@ func runEval(opts evalOptions) error {
 		return err
 	}
 	ref, err := eval.ParseTeamsTranscript(f, fullSecs)
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return fmt.Errorf("parsing reference: %w", err)
 	}

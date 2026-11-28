@@ -197,7 +197,7 @@ func runTune(id, refPath, outDir string, refOffset float64, autoOffset bool, thr
 		return err
 	}
 	ref, err := eval.ParseTeamsTranscript(f, sess.Duration+3600)
-	f.Close()
+	_ = f.Close()
 	if err != nil {
 		return fmt.Errorf("parsing reference: %w", err)
 	}
@@ -330,7 +330,7 @@ func loadFingerprints(dir string) (*diarize.Prepared, diarize.StreamInfo, error)
 	if err != nil {
 		return nil, info, err
 	}
-	defer f.Close()
+	defer func() { _ = f.Close() }()
 	var p diarize.Prepared
 	if err := gob.NewDecoder(f).Decode(&p); err != nil {
 		return nil, info, err
