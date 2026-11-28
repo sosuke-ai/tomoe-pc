@@ -186,6 +186,8 @@ func (p *pluginSource) fetch(ctx context.Context, date string, skip func(*Day) b
 		TimeZone: p.zone,
 		From:     from,
 		To:       to,
+		// Whole seconds, as configured; never 0.
+		TimeoutSeconds: max(int(p.timeout/time.Second), 1),
 	})
 	if err != nil {
 		_, _ = fmt.Fprintf(p.log, "calendar %s: asking for %s failed: %v\n", p.name, date, err)

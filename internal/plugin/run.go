@@ -2,9 +2,10 @@
 // publishers (internal/publish) and the calendar sources
 // (internal/calendar): it finds them, runs one with a JSON request on its
 // standard input and reads one JSON answer from its standard output,
-// logging what it writes to standard error, within a time limit that kills
-// its whole process group. It also holds the flock both kinds take so the
-// app and the daemon never run the same work at once.
+// logging what it writes to standard error, within a time limit that stops
+// its whole process group (SIGTERM, then SIGKILL after KillGrace). It also
+// holds the flock both kinds take so the app and the daemon never run the
+// same work at once.
 package plugin
 
 import (
@@ -20,9 +21,9 @@ import (
 	"time"
 )
 
-// waitDelay is how long Wait waits for the executable's output to close
-// once it has exited or been killed (a child it started may hold it open).
-const waitDelay = 5 * time.Second
+// KillGrace is how long a plug-in that ran out of time (or was cancelled)
+// has between SIGTERM and SIGKILL. A variable so tests can shorten it.
+var KillGrace = 5 * time.Second
 
 // maxErrorLine bounds the runes of standard error quoted in an error.
 const maxErrorLine = 300
@@ -31,7 +32,8 @@ const maxErrorLine = 300
 type Exec struct {
 	// Argv is the executable and its arguments.
 	Argv []string
-	// Timeout bounds one run; at it the process group is killed.
+	// Timeout bounds one run; at it the process group gets SIGTERM, then
+	// SIGKILL KillGrace later.
 	Timeout time.Duration
 	// MaxAnswer bounds the bytes read from standard output, MaxStderr the
 	// bytes of standard error logged.
@@ -80,7 +82,6 @@ func (e Exec) Run(ctx context.Context, req, answer any) error {
 	}
 	errLog := &lineLog{prefix: e.LogPrefix, w: log, max: e.MaxStderr}
 	cmd.Stderr = errLog
-	cmd.WaitDelay = waitDelay
 	OwnProcessGroup(cmd)
 
 	runErr := cmd.Run()

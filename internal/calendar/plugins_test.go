@@ -196,6 +196,9 @@ func TestPluginRequestAndDecode(t *testing.T) {
 	if req.Version != 1 || req.Action != "events" || req.Source != "work" || req.Date != "2026-11-28" || req.TimeZone != "America/Toronto" {
 		t.Errorf("request = %+v", req)
 	}
+	if req.TimeoutSeconds != 10 {
+		t.Errorf("request timeout_seconds = %d, want the entry's 10", req.TimeoutSeconds)
+	}
 	if !req.From.Equal(at(0, 0)) || !req.To.Equal(at(0, 0).AddDate(0, 0, 1)) {
 		t.Errorf("request bounds = %v .. %v", req.From, req.To)
 	}
@@ -329,20 +332,38 @@ func TestPluginFailures(t *testing.T) {
 	}
 }
 
-func TestPluginTimeoutKillsTheProcessGroup(t *testing.T) {
-	f := newFakePlugin(t)
-	f.answer()
-	f.write("delay", "30")
-	e := entry("work", f)
-	e.TimeoutSeconds = 1
+func TestPluginTimeoutIsGraceful(t *testing.T) {
+	// At timeout_seconds the plug-in gets SIGTERM: one that traps it (to
+	// cancel an agent run, say) stops at once; the request it got said
+	// how long it had.
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "tomoe-calendar-slow")
+	body := "#!/bin/sh\nDIR=" + dir + "\n" + `trap 'echo cancelled > "$DIR/marker"; exit 1' TERM
+cat > "$DIR/request.json"
+sleep 30 & wait
+`
+	if err := os.WriteFile(exe, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	e := config.CalendarPluginConfig{Name: "work", Command: exe, TimeoutSeconds: 1}
 	s, _ := pluginService(t, &fakeClock{t: at(9, 0)}, nil, e)
 	began := time.Now()
 	_, err := s.plugins[0].Ensure(context.Background(), "2026-11-28")
 	if err == nil || !strings.Contains(err.Error(), "no answer within 1s") {
 		t.Fatalf("err = %v, want a timeout", err)
 	}
-	if took := time.Since(began); took > 8*time.Second {
-		t.Errorf("a timed-out request took %s", took)
+	if took := time.Since(began); took > 4*time.Second {
+		t.Errorf("a plug-in that stops on SIGTERM took %s", took)
+	}
+	if data, err := os.ReadFile(filepath.Join(dir, "marker")); err != nil || !strings.Contains(string(data), "cancelled") {
+		t.Errorf("no SIGTERM: %q, %v", data, err)
+	}
+	raw, _ := os.ReadFile(filepath.Join(dir, "request.json"))
+	if !strings.Contains(string(raw), `"timeout_seconds":1`) {
+		t.Errorf("request = %s, want timeout_seconds 1", raw)
+	}
+	if d, _ := s.days.Load("work", "2026-11-28"); d != nil {
+		t.Error("a timed-out request was cached")
 	}
 }
 

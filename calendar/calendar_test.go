@@ -238,8 +238,8 @@ func TestRegisterSource(t *testing.T) {
 func TestWireShape(t *testing.T) {
 	at := time.Date(2026, 11, 28, 0, 0, 0, 0, time.FixedZone("EST", -5*3600))
 	req, _ := json.Marshal(calendar.Request{Version: 1, Action: calendar.ActionEvents, Source: "work", Date: "2026-11-28",
-		TimeZone: "America/Toronto", From: at, To: at.AddDate(0, 0, 1), Settings: map[string]any{"k": "v"}})
-	want := `{"version":1,"action":"events","source":"work","settings":{"k":"v"},"date":"2026-11-28","time_zone":"America/Toronto","from":"2026-11-28T00:00:00-05:00","to":"2026-11-29T00:00:00-05:00"}`
+		TimeZone: "America/Toronto", From: at, To: at.AddDate(0, 0, 1), Settings: map[string]any{"k": "v"}, TimeoutSeconds: 120})
+	want := `{"version":1,"action":"events","source":"work","settings":{"k":"v"},"date":"2026-11-28","time_zone":"America/Toronto","from":"2026-11-28T00:00:00-05:00","to":"2026-11-29T00:00:00-05:00","timeout_seconds":120}`
 	if string(req) != want {
 		t.Errorf("request:\n got %s\nwant %s", req, want)
 	}
