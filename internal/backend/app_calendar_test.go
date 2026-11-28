@@ -192,8 +192,8 @@ var _ calendar.Enricher = (*mockEnricher)(nil)
 // mockResolver records the events it sees and optionally rewrites their
 // participants. Errors cause the backend to log-and-continue.
 type mockResolver struct {
-	got   []*calendar.Event
-	err   error
+	got    []*calendar.Event
+	err    error
 	rename map[string]string // name → replacement name
 }
 

@@ -336,4 +336,3 @@ func TestResolveOverMissingUnixSocket(t *testing.T) {
 		t.Error("expected connection error for missing socket")
 	}
 }
-

@@ -12,7 +12,7 @@ func TestScoreStartAlignment(t *testing.T) {
 	window := 15 * time.Minute
 
 	tests := []struct {
-		name    string
+		name           string
 		candidateStart time.Time
 		sessionStart   time.Time
 		wantAtLeast    int

@@ -338,7 +338,7 @@ func TestEnrichSkipsJevWhenNoAmbiguity(t *testing.T) {
 func TestEnrichSkipsJevWhenNoTranscript(t *testing.T) {
 	base := timeAt(2026, 9, 20, 10, 0)
 	fp := &fakeProvider{
-		name: "p",
+		name:   "p",
 		events: []calendar.Event{{Title: "T", StartTime: base, EndTime: base.Add(30 * timeMinute)}},
 	}
 	asker := &fakeAsker{resp: choiceResponse(map[string]float64{"yes": 1, "ambiguous": 0, "no": 0})}
@@ -363,8 +363,8 @@ type titleRoutedAsker struct {
 	responses map[string]*jev.Response
 	// tieBreakResp is served when the request is a tie-break (state has a
 	// "candidates" key). Falls back to `responses` otherwise.
-	tieBreakResp *jev.Response
-	calls        int
+	tieBreakResp  *jev.Response
+	calls         int
 	tieBreakCalls int
 }
 

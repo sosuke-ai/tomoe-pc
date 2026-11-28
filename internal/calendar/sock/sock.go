@@ -141,7 +141,7 @@ type resolveRequest struct {
 }
 
 type resolveResponse struct {
-	Organizer    *calendar.Participant  `json:"organizer,omitempty"`
+	Organizer    *calendar.Participant   `json:"organizer,omitempty"`
 	Participants *[]calendar.Participant `json:"participants,omitempty"`
 }
 

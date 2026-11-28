@@ -13,7 +13,7 @@ func TestStoreSaveThenLoad(t *testing.T) {
 	dir := t.TempDir()
 	s := NewStore(dir)
 	m := &CachedMatch{
-		SessionID:  "sess-1",
+		SessionID:   "sess-1",
 		WindowTitle: "Q3 review — Chrome",
 		MeetingURL:  "https://meet.google.com/abc-defg-hij",
 		CalendarEvent: &calendar.Event{
