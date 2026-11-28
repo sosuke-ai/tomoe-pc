@@ -12,12 +12,12 @@ import (
 // session.AbsorbSmallSpeakers) is shown absorbed too, once it's had time
 // to grow. Without it the transcript showed every flicker the reclusters
 // found: on 19 recorded meetings with a Teams transcript, 265 persons by
-// the end where 69 people spoke (189 not a distinct person; 145 of them
-// clusters with under 2 s of speech, 31 labels with under 20 words). With
-// it: 82, of which 12 not a distinct person, with a real new voice getting
-// a label of its own about as quickly as before (median 8 s, 90% within
-// 18 s). Only what's shown during the meeting changes: the final labels
-// are unaffected.
+// the end where 69 people spoke (189 not a distinct person, nearly all of
+// them clusters with under 2 s of speech or labels with under 20 words).
+// With it: 85, of which 15 not a distinct person, with a real new voice
+// getting a label of its own about as quickly as before (median 8 s, 90%
+// within 18 s). Only what's shown during the meeting changes: the final
+// labels are unaffected.
 
 // liveFoldAge is how long after its first turn a timeline speaker with
 // less than MinSpeakerSeconds of speech is still shown as itself
