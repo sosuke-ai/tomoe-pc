@@ -26,14 +26,27 @@ type PublishConfig struct {
 	// TimeoutSeconds bounds one push (default 120).
 	TimeoutSeconds int `toml:"timeout_seconds,omitempty"`
 	// Settings are the publisher's own, passed through with ${VAR} and
-	// $(command) expanded (so a secret can stay out of the file).
+	// $(command) expanded when handed over (ExpandedSettings), so a secret
+	// can stay out of the file; the loaded config keeps them as written.
 	Settings map[string]any `toml:"settings,omitempty"`
 
 	// unresolved is why a value of this entry couldn't be expanded (see
 	// Unresolved), or nil.
 	unresolved error
+	// keyPath is the entry's key path ("publish[mark]"), set by Load.
+	keyPath string
 }
 
 // Unresolved is why one of the entry's values couldn't be expanded (see
 // Config.Unresolved), or nil: then the publisher isn't used.
 func (p PublishConfig) Unresolved() error { return p.unresolved }
+
+// ExpandedSettings is the entry's settings with ${VAR} and $(command)
+// expanded (see ExpandSettings), as the publisher gets them.
+func (p PublishConfig) ExpandedSettings() (map[string]any, error) {
+	path := p.keyPath
+	if path == "" {
+		path = "publish[" + p.Name + "]"
+	}
+	return ExpandSettings(p.Settings, path+".settings")
+}

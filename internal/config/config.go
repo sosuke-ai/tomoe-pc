@@ -388,7 +388,8 @@ type CalendarPluginConfig struct {
 	// TimeoutSeconds bounds one request (default 120).
 	TimeoutSeconds int `toml:"timeout_seconds,omitempty"`
 	// Settings are the plug-in's own, passed through with ${VAR} and
-	// $(command) expanded.
+	// $(command) expanded when handed over (ExpandedSettings); the loaded
+	// config keeps them as written.
 	Settings map[string]any `toml:"settings,omitempty"`
 	// RefetchOnMiss asks the plug-in for a day again, at most once an hour,
 	// when a meeting recorded that day after the day was fetched matches
@@ -398,6 +399,8 @@ type CalendarPluginConfig struct {
 	// unresolved is why a value of this entry couldn't be expanded (see
 	// Unresolved), or nil.
 	unresolved error
+	// keyPath is the entry's key path ("calendar.plugin[work]"), set by Load.
+	keyPath string
 }
 
 // Sources is the kinds of calendar source in use: Providers when it lists
@@ -799,3 +802,13 @@ func (j JevConfig) Unresolved() error { return j.unresolved }
 // Unresolved is why one of the resolver's values couldn't be expanded (see
 // Config.Unresolved), or nil: then the resolver isn't used.
 func (r ParticipantResolverConfig) Unresolved() error { return r.unresolved }
+
+// ExpandedSettings is the entry's settings with ${VAR} and $(command)
+// expanded (see ExpandSettings), as the plug-in gets them.
+func (p CalendarPluginConfig) ExpandedSettings() (map[string]any, error) {
+	path := p.keyPath
+	if path == "" {
+		path = "calendar.plugin[" + p.Name + "]"
+	}
+	return ExpandSettings(p.Settings, path+".settings")
+}

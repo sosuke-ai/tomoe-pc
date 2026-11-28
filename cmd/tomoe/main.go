@@ -306,11 +306,12 @@ var statusCmd = &cobra.Command{
 				fmt.Printf("  Hotwords:    %s (score: %.1f)\n",
 					cfg.Transcription.HotwordsFile, cfg.Transcription.HotwordsScore)
 			}
+			cfg.CheckSettings() // plug-ins' settings, as handing them over would
 			for _, line := range icalendar.Describe(cfg.Calendar, nil) {
 				fmt.Printf("  %s\n", line)
 			}
 			for _, line := range cfg.Unresolved().Lines() {
-				fmt.Printf("  Unexpanded:  %s (left empty; what uses it is off)\n", line)
+				fmt.Printf("  Unexpanded:  %s (what uses it is off)\n", line)
 			}
 		} else {
 			fmt.Printf("Config: not found (run 'tomoe init')\n")
@@ -750,8 +751,12 @@ var configCmd = &cobra.Command{
 		}
 
 		fmt.Print(string(data))
-		if cfg, err := config.Load(cfgPath); err == nil && len(cfg.Unresolved()) > 0 {
-			fmt.Println("\n# These values couldn't be expanded; each is left empty and what uses it is off:")
+		if cfg, err := config.Load(cfgPath); err == nil {
+			cfg.CheckSettings()
+			if len(cfg.Unresolved()) == 0 {
+				return nil
+			}
+			fmt.Println("\n# These values couldn't be expanded; what uses each is off:")
 			for _, line := range cfg.Unresolved().Lines() {
 				fmt.Printf("#   %s\n", line)
 			}

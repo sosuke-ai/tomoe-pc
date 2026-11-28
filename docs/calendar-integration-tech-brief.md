@@ -652,12 +652,16 @@ and `calendar.Event`'s `all_day`, `status` and `platform` fields are public.
   embedder registers others with `calendar.Register`), `command` (default
   `tomoe-calendar-<name>`, found like the transcript plug-ins: `plugins/`
   beside the executable, beside it, then `PATH`), `timeout_seconds`
-  (default 120), `settings` (`${VAR}`/`$(cmd)` expanded by `config.Load`,
-  nested tables included; `Save` writes the references back, never the
-  secrets) and `refetch_on_miss` (default true). A reference that fails to
-  expand never fails `Load`: it is recorded under its key path
-  (`calendar.plugin[work].settings.token`) and only its consumer (that
-  plug-in, ICS feed, publisher, the Jev key or the resolver) is turned off. Entries enable themselves as ICS
+  (default 120), `settings` (`${VAR}`/`$(cmd)` expanded only when handed
+  to the plug-in, `ExpandedSettings`, nested tables included, so no secret
+  sits in the loaded config or is saved back; `[[publish]]` settings the
+  same) and `refetch_on_miss` (default true). A reference that fails to
+  expand never fails `Load` or startup: the value stays unexpanded, the
+  failure is recorded under its key path
+  (`calendar.plugin[work].settings.token`), and only its consumer (that
+  plug-in, ICS feed, publisher, the Jev key or the resolver) is turned off;
+  `tomoe status` and `tomoe config` list the failed keys (`CheckSettings`
+  tries the settings tables). A command gets 10 s. Entries enable themselves as ICS
   ones do; that auto-enable is computed by `CalendarConfig.Sources()` on
   use, not written into the loaded config (which the app saves back).
 - **Running.** `internal/plugin` is shared with the transcript publishers:

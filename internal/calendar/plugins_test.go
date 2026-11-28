@@ -739,6 +739,7 @@ command = "` + f.path + `"
 	if ev := s.MatchSession(context.Background(), meeting("s1", at(10, 2)), ""); ev == nil || ev.Provider != "team" {
 		t.Errorf("match = %+v", ev)
 	}
+	cfg.CheckSettings() // as `tomoe status` does
 	status := strings.Join(Describe(cfg.Calendar, s.days), "\n")
 	if !strings.Contains(status, "work: plug-in left out: couldn't expand calendar.plugin[work].settings.token") {
 		t.Errorf("status:\n%s", status)

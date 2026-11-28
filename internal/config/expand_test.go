@@ -288,10 +288,11 @@ func keys[K comparable, V any](m map[K]V) []K {
 	return out
 }
 
-// TestLoadExpandsSettingsTables: settings = { ... } values, nested tables
-// and arrays included, are expanded; strings without a $ and other
-// values are left exactly as they were.
-func TestLoadExpandsSettingsTables(t *testing.T) {
+// TestSettingsExpandAtHandOff: Load leaves settings = { ... } tables as
+// written (no secret sits in the loaded config, or is saved back);
+// ExpandedSettings gives the plug-in a copy with every string expanded,
+// nested tables and arrays included, and $-free strings untouched.
+func TestSettingsExpandAtHandOff(t *testing.T) {
 	t.Setenv("TOMOE_TEST_AGENT", "agent-7")
 	path := filepath.Join(t.TempDir(), "config.toml")
 	body := `[[publish]]
@@ -315,10 +316,17 @@ agent = "${TOMOE_TEST_AGENT}"
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := cfg.Publish[0].Settings; got["token"] != "secret" || got["price"] != "$5" {
-		t.Errorf("publish settings = %+v", got)
+	if cfg.Publish[0].Settings["token"] != "$(printf secret)" {
+		t.Errorf("Load expanded a settings value: %+v", cfg.Publish[0].Settings)
 	}
-	settings := cfg.Calendar.Plugins[0].Settings
+	pub, err := cfg.Publish[0].ExpandedSettings()
+	if err != nil || pub["token"] != "secret" || pub["price"] != "$5" {
+		t.Errorf("publish settings handed over = %+v, %v", pub, err)
+	}
+	settings, err := cfg.Calendar.Plugins[0].ExpandedSettings()
+	if err != nil {
+		t.Fatal(err)
+	}
 	params, _ := settings["parameters"].(map[string]any)
 	deep, _ := settings["deep"].(map[string]any)
 	list, _ := settings["list"].([]any)
@@ -328,8 +336,11 @@ agent = "${TOMOE_TEST_AGENT}"
 	if len(list) != 3 || list[0] != "a" || list[1] != "agent-7" || settings["count"] != int64(3) {
 		t.Errorf("settings list/count = %+v, %v", list, settings["count"])
 	}
+	if orig := cfg.Calendar.Plugins[0].Settings["parameters"].(map[string]any); orig["who"] != "${TOMOE_TEST_AGENT}" {
+		t.Errorf("handing over changed the loaded config: %+v", orig)
+	}
 
-	// Saved, the references go back as written, the secret never.
+	// Saved, the references go back as written.
 	if err := Save(cfg, path); err != nil {
 		t.Fatal(err)
 	}
@@ -339,17 +350,15 @@ agent = "${TOMOE_TEST_AGENT}"
 			t.Errorf("saved config lost %q:\n%s", want, data)
 		}
 	}
-	if strings.Contains(string(data), "agent-7") || strings.Contains(string(data), "'secret'") || strings.Contains(string(data), `"secret"`) {
+	if strings.Contains(string(data), "agent-7") {
 		t.Errorf("saved config holds an expanded value:\n%s", data)
-	}
-	if params["who"] != "agent-7" {
-		t.Error("saving changed the loaded config")
 	}
 }
 
 // TestFailedExpansionIsNotFatal: a helper that fails or hangs never stops
-// Load; the value is left empty, the failure is kept under its key path
-// for whatever uses it, and Save writes the reference back.
+// Load; the value stays unexpanded, the failure is kept under its key path
+// for whatever uses it, and Save writes the reference back. Settings fail
+// when handed over (or checked).
 func TestFailedExpansionIsNotFatal(t *testing.T) {
 	saved := expandCommandTimeout
 	expandCommandTimeout = 200 * time.Millisecond
@@ -365,9 +374,18 @@ enabled = true
 enabled = true
 api_key = "$(sleep 5)"
 
+[calendar.participant_resolver]
+enabled = true
+url = "http://127.0.0.1:9/resolve"
+auth_header = "Bearer $(exit 2)"
+
 [[calendar.ical]]
 name = "Personal"
 url = "https://example.com/p.ics"
+
+[[calendar.ical]]
+name = "Work"
+url = "$(exit 5)"
 
 [[calendar.plugin]]
 name = "work"
@@ -388,39 +406,51 @@ settings = { pat = "$(exit 1)" }
 	if err != nil {
 		t.Fatalf("Load failed over a helper: %v", err)
 	}
-	if cfg.Transcription.HotwordsFile != "" || cfg.Calendar.Plugins[0].Settings["token"] != "" {
-		t.Errorf("failed values aren't empty: %q, %q", cfg.Transcription.HotwordsFile, cfg.Calendar.Plugins[0].Settings["token"])
+	if cfg.Transcription.HotwordsFile != "$(exit 4)" || cfg.Calendar.ICal[1].URL != "$(exit 5)" {
+		t.Errorf("failed values aren't left unexpanded: %q, %q", cfg.Transcription.HotwordsFile, cfg.Calendar.ICal[1].URL)
 	}
 	want := map[string]string{
-		"transcription.hotwords_file":          "transcription.hotwords_file: $(exit 4) exited 4",
-		"calendar.jev.api_key":                 "calendar.jev.api_key: $(sleep 5) timed out after 200ms",
-		"calendar.plugin[work].settings.token": "calendar.plugin[work].settings.token: $(pass-show-nonesuch work/token) exited 127",
-		"publish[mark].settings.pat":           "publish[mark].settings.pat: $(exit 1) exited 1",
+		"transcription.hotwords_file":               "transcription.hotwords_file: $(exit 4) exited 4",
+		"calendar.jev.api_key":                      "calendar.jev.api_key: $(sleep 5) timed out after 200ms",
+		"calendar.participant_resolver.auth_header": "calendar.participant_resolver.auth_header: $(exit 2) exited 2",
+		"calendar.ical[Work].url":                   "calendar.ical[Work].url: $(exit 5) exited 5",
 	}
-	got := cfg.Unresolved()
-	if len(got) != len(want) {
-		t.Errorf("unresolved = %v", got.Lines())
-	}
-	for k, v := range want {
-		if got[k] != v {
-			t.Errorf("unresolved[%s] = %q, want %q", k, got[k], v)
+	check := func(want map[string]string) {
+		t.Helper()
+		got := cfg.Unresolved()
+		if len(got) != len(want) {
+			t.Errorf("unresolved = %v", got.Lines())
+		}
+		for k, v := range want {
+			if got[k] != v {
+				t.Errorf("unresolved[%s] = %q, want %q", k, got[k], v)
+			}
 		}
 	}
+	check(want)
 	// Each consumer sees only its own.
-	if err := cfg.Calendar.Plugins[0].Unresolved(); err == nil || !strings.Contains(err.Error(), "settings.token") {
-		t.Errorf("work: %v", err)
+	if cfg.Calendar.ICal[0].Unresolved() != nil || cfg.Calendar.ICal[1].Unresolved() == nil {
+		t.Error("ICS entries see the wrong failures")
 	}
-	if err := cfg.Calendar.Plugins[1].Unresolved(); err != nil {
-		t.Errorf("team: %v", err)
+	if cfg.Calendar.Jev.Unresolved() == nil || cfg.Calendar.ParticipantResolver.Unresolved() == nil {
+		t.Error("jev or the resolver don't see their failures")
 	}
-	if cfg.Calendar.ICal[0].Unresolved() != nil || cfg.Calendar.ParticipantResolver.Unresolved() != nil {
-		t.Error("an entry with nothing to expand reports a failure")
+
+	// Settings fail where they are handed over, naming the key...
+	if _, err := cfg.Calendar.Plugins[0].ExpandedSettings(); err == nil ||
+		err.Error() != "calendar.plugin[work].settings.token: $(pass-show-nonesuch work/token) exited 127" {
+		t.Errorf("work settings: %v", err)
 	}
-	if cfg.Calendar.Jev.Unresolved() == nil || cfg.Publish[0].Unresolved() == nil {
-		t.Error("jev or publish don't see their failures")
+	if s, err := cfg.Calendar.Plugins[1].ExpandedSettings(); err != nil || s["token"] != "fine" {
+		t.Errorf("team settings: %+v, %v", s, err)
 	}
-	if cfg.Calendar.Plugins[0].Settings["day"] != "{date}" {
-		t.Error("the entry's other settings were touched")
+	// ...and CheckSettings lists them with the rest.
+	cfg.CheckSettings()
+	want["calendar.plugin[work].settings.token"] = "calendar.plugin[work].settings.token: $(pass-show-nonesuch work/token) exited 127"
+	want["publish[mark].settings.pat"] = "publish[mark].settings.pat: $(exit 1) exited 1"
+	check(want)
+	if cfg.Calendar.Plugins[0].Unresolved() == nil || cfg.Calendar.Plugins[1].Unresolved() != nil || cfg.Publish[0].Unresolved() == nil {
+		t.Error("plug-in entries see the wrong failures after CheckSettings")
 	}
 
 	// Saved, every reference is written back as it was.
@@ -428,14 +458,14 @@ settings = { pat = "$(exit 1)" }
 		t.Fatal(err)
 	}
 	data, _ := os.ReadFile(path)
-	for _, ref := range []string{"$(exit 4)", "$(sleep 5)", "$(pass-show-nonesuch work/token)", "$(exit 1)"} {
+	for _, ref := range []string{"$(exit 4)", "$(sleep 5)", "Bearer $(exit 2)", "$(exit 5)", "$(pass-show-nonesuch work/token)", "$(exit 1)"} {
 		if !strings.Contains(string(data), ref) {
 			t.Errorf("saved config lost %q:\n%s", ref, data)
 		}
 	}
 	var log strings.Builder
 	cfg.LogUnresolved(&log)
-	if strings.Count(log.String(), "couldn't expand") != 4 {
+	if strings.Count(log.String(), "couldn't expand") != len(want) {
 		t.Errorf("log:\n%s", log.String())
 	}
 }

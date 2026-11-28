@@ -309,7 +309,11 @@ func buildPluginSources(entries []config.CalendarPluginConfig, days *DayCache, c
 			_, _ = fmt.Fprintf(log, "calendar: [[calendar.plugin]] %q left out: couldn't expand %v\n", e.Name, err)
 			continue
 		}
-		settings := e.Settings // ${VAR} and $(command) already expanded by config.Load
+		settings, err := e.ExpandedSettings()
+		if err != nil {
+			_, _ = fmt.Fprintf(log, "calendar: [[calendar.plugin]] %q left out: couldn't expand %v\n", e.Name, err)
+			continue
+		}
 		timeout := time.Duration(e.TimeoutSeconds) * time.Second
 		if timeout <= 0 {
 			timeout = DefaultPluginTimeout

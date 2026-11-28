@@ -48,8 +48,14 @@ func Targets(cfgs []config.PublishConfig, log io.Writer) ([]Target, error) {
 			return nil, fmt.Errorf("[[publish]] %q is configured twice", c.Name)
 		}
 		seen[c.Name] = true
+		// Only this publisher is off when a value can't be expanded; the
+		// rest still work.
 		if err := c.Unresolved(); err != nil {
-			// Only this publisher is off; the rest still work.
+			_, _ = fmt.Fprintf(log, "publish: [[publish]] %q left out: couldn't expand %v\n", c.Name, err)
+			continue
+		}
+		settings, err := c.ExpandedSettings()
+		if err != nil {
 			_, _ = fmt.Fprintf(log, "publish: [[publish]] %q left out: couldn't expand %v\n", c.Name, err)
 			continue
 		}
@@ -73,7 +79,7 @@ func Targets(cfgs []config.PublishConfig, log io.Writer) ([]Target, error) {
 			Name:     c.Name,
 			Command:  command,
 			Timeout:  timeout,
-			Settings: c.Settings,
+			Settings: settings,
 			Log:      log,
 		})
 		if err != nil {

@@ -136,16 +136,18 @@ func shorten(command string) string {
 }
 
 // expandConfig walks a configuration and expands every string it holds,
-// settings = { ... } tables included.
+// except the plug-ins' settings = { ... } tables: those are expanded only
+// when handed to their plug-in (ExpandedSettings), so the secrets in them
+// never sit in the loaded config (which the app's frontend is shown).
 //
 // Applied after loading rather than to the file's text, so a value is expanded
 // exactly once and wherever it came from — file, environment or flag.
 //
 // A reference that can't be expanded (a helper that fails or times out)
-// never fails the whole config: the value is left empty in memory, the
-// failure is recorded under its key path (see Config.Unresolved), and Save
-// writes the original reference back. Only whatever uses that key refuses
-// to (see the Unresolved methods of the entries).
+// never fails the whole config: the value stays unexpanded in memory (and so
+// is saved as written), and the failure is recorded under its key path (see
+// Config.Unresolved). Only whatever uses that key refuses to (see the
+// Unresolved methods of the entries).
 func expandConfig(cfg *Config) {
 	cfg.resolved = make(map[string]resolvedValue)
 	cfg.unresolved = Unresolved{}
@@ -153,7 +155,7 @@ func expandConfig(cfg *Config) {
 		out, err := expandValue(value, path)
 		if err != nil {
 			cfg.unresolved[path] = err.Error()
-			out = ""
+			out = value
 		}
 		if out != value {
 			cfg.resolved[path] = resolvedValue{expression: value, resolved: out}
@@ -166,7 +168,7 @@ func expandConfig(cfg *Config) {
 // Unresolved are the config values whose ${VAR} or $(command) couldn't be
 // expanded, by key path ("calendar.plugin[work].settings.token"), each with
 // why ("calendar.plugin[work].settings.token: $(pass show work) exited 1").
-// Those values are empty in memory and written back as they were.
+// Those values stay unexpanded, in memory and on disk.
 type Unresolved map[string]string
 
 // Under is the first failure at path or below it, or nil.
@@ -205,7 +207,7 @@ func (c *Config) Unresolved() Unresolved { return c.unresolved }
 // empty, one line each; nothing when all could.
 func (c *Config) LogUnresolved(w io.Writer) {
 	for _, line := range c.unresolved.Lines() {
-		_, _ = fmt.Fprintf(w, "config: couldn't expand %s (left empty; whatever uses it is off)\n", line)
+		_, _ = fmt.Fprintf(w, "config: couldn't expand %s (whatever uses it is off)\n", line)
 	}
 }
 
@@ -214,7 +216,8 @@ func (c *Config) LogUnresolved(w io.Writer) {
 func (c *Config) shareUnresolved() {
 	u := c.unresolved
 	for i := range c.Publish {
-		c.Publish[i].unresolved = u.Under(entryPath("publish", publishNames(c.Publish), i))
+		c.Publish[i].keyPath = entryPath("publish", publishNames(c.Publish), i)
+		c.Publish[i].unresolved = u.Under(c.Publish[i].keyPath)
 	}
 	icals := make([]string, len(c.Calendar.ICal))
 	for i, e := range c.Calendar.ICal {
@@ -228,7 +231,8 @@ func (c *Config) shareUnresolved() {
 		plugins[i] = e.Name
 	}
 	for i := range c.Calendar.Plugins {
-		c.Calendar.Plugins[i].unresolved = u.Under(entryPath("calendar.plugin", plugins, i))
+		c.Calendar.Plugins[i].keyPath = entryPath("calendar.plugin", plugins, i)
+		c.Calendar.Plugins[i].unresolved = u.Under(c.Calendar.Plugins[i].keyPath)
 	}
 	c.Calendar.Jev.unresolved = u.Under("calendar.jev.api_key")
 	c.Calendar.ParticipantResolver.unresolved = u.Under("calendar.participant_resolver")
@@ -341,16 +345,10 @@ func walkStrings(v reflect.Value, path string, visit stringVisitor) error {
 				}
 				v.SetMapIndex(key, reflect.ValueOf(next).Convert(entry.Type()))
 			case reflect.Interface:
-				// settings = { ... } decode to map[string]any: strings,
-				// numbers, and nested tables and arrays.
-				if entry.IsNil() {
-					continue
-				}
-				next, err := walkAny(entry.Interface(), kpath, visit)
-				if err != nil {
-					return err
-				}
-				v.SetMapIndex(key, reflect.ValueOf(next))
+				// A plug-in's settings = { ... } (map[string]any): left as
+				// written, and expanded when handed to the plug-in (see
+				// ExpandSettings).
+				continue
 			default:
 				// A map of structs cannot be addressed in place, so it is
 				// copied, expanded and written back.
@@ -376,33 +374,94 @@ func walkStrings(v reflect.Value, path string, visit stringVisitor) error {
 	return nil
 }
 
-// walkAny is walkStrings for a value held in an interface (a settings
-// table's): it returns the value with its strings rewritten. Nested maps
-// and arrays are rewritten in place.
-func walkAny(x any, path string, visit stringVisitor) (any, error) {
+// ExpandSettings is a copy of a plug-in's settings = { ... } with ${VAR}
+// and $(command) expanded in every string, nested tables and arrays
+// included; strings without a $ and other values are copied as they are.
+// path is the table's key path ("calendar.plugin[work].settings"). The
+// first reference that can't be expanded, in key order, is the error,
+// naming its key; settings are left as they were.
+func ExpandSettings(settings map[string]any, path string) (map[string]any, error) {
+	if settings == nil {
+		return nil, nil
+	}
+	out, err := expandAny(settings, path)
+	if err != nil {
+		return nil, err
+	}
+	return out.(map[string]any), nil
+}
+
+// ExpandError is a reference that couldn't be expanded: Path is its key,
+// and the message names it too.
+type ExpandError struct {
+	Path, Msg string
+}
+
+func (e *ExpandError) Error() string { return e.Msg }
+
+func expandAny(x any, path string) (any, error) {
 	switch x := x.(type) {
 	case string:
-		return visit(path, x)
+		out, err := expandValue(x, path)
+		if err != nil {
+			return nil, &ExpandError{Path: path, Msg: err.Error()}
+		}
+		return out, nil
 	case map[string]any:
-		for k, item := range x {
-			next, err := walkAny(item, join(path, k), visit)
+		keys := make([]string, 0, len(x))
+		for k := range x {
+			keys = append(keys, k)
+		}
+		sort.Strings(keys)
+		out := make(map[string]any, len(x))
+		for _, k := range keys {
+			v, err := expandAny(x[k], join(path, k))
 			if err != nil {
 				return nil, err
 			}
-			x[k] = next
+			out[k] = v
 		}
-		return x, nil
+		return out, nil
 	case []any:
+		out := make([]any, len(x))
 		for i, item := range x {
-			next, err := walkAny(item, fmt.Sprintf("%s[%d]", path, i), visit)
+			v, err := expandAny(item, fmt.Sprintf("%s[%d]", path, i))
 			if err != nil {
 				return nil, err
 			}
-			x[i] = next
+			out[i] = v
 		}
-		return x, nil
+		return out, nil
 	default:
 		return x, nil
+	}
+}
+
+// CheckSettings tries expanding every plug-in's settings, as handing them
+// over would, and records each failure like Load's (Unresolved, and the
+// entry's Unresolved). It runs the settings' commands; `tomoe status` and
+// `tomoe config` use it to list every failed key. The expanded values are
+// thrown away.
+func (c *Config) CheckSettings() {
+	if c.unresolved == nil {
+		c.unresolved = Unresolved{}
+	}
+	note := func(err error) error {
+		var ee *ExpandError
+		if errors.As(err, &ee) {
+			c.unresolved[ee.Path] = ee.Msg
+		}
+		return err
+	}
+	for i := range c.Publish {
+		if _, err := c.Publish[i].ExpandedSettings(); err != nil && c.Publish[i].unresolved == nil {
+			c.Publish[i].unresolved = note(err)
+		}
+	}
+	for i := range c.Calendar.Plugins {
+		if _, err := c.Calendar.Plugins[i].ExpandedSettings(); err != nil && c.Calendar.Plugins[i].unresolved == nil {
+			c.Calendar.Plugins[i].unresolved = note(err)
+		}
 	}
 }
 

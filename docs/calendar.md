@@ -97,9 +97,10 @@ refetch_on_miss = true                         # the default; see below
   folder and its log lines. An entry with any other name is left out, and
   the log says why.
 - **`settings`** are passed to the plug-in, nested tables and arrays
-  included. `${VAR}` and `$(command)` in them are expanded first, so
-  secrets can stay out of the file. The expanded values are never written
-  back to `config.toml`.
+  included. `${VAR}` and `$(command)` in them are expanded at the moment
+  they are handed to the plug-in, so secrets can stay out of the file. The
+  expanded values are never kept in Tomoe's loaded settings or written back
+  to `config.toml`.
 - **If a `$(command)` fails** (or takes over 10 seconds), Tomoe still
   starts. That plug-in is left out until the next start, and the log and
   `tomoe status` name the setting that failed. The same goes for an ICS
@@ -237,10 +238,11 @@ A calendar plug-in is an executable. For each request Tomoe:
 
 If the plug-in hasn't answered within `timeout_seconds` (default 120), Tomoe
 sends SIGTERM to its process group, waits 5 seconds, then sends SIGKILL.
-A plug-in that starts remote work which outlives its process (an agent
-run, say) should trap SIGTERM and cancel that work. Better still, it
-should finish or cancel it a few seconds before the deadline, which the
-request states, and answer with an `error`.
+A plug-in may trap SIGTERM to cancel remote work it started. This matters
+for agent-backed plug-ins: an agent run on a service such as Opal keeps
+going, and spending tokens, after its client disconnects. Better still, it
+should finish or cancel that work a few seconds before the deadline, which
+the request states, and answer with an `error`.
 
 **Request:**
 
