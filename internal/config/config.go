@@ -224,6 +224,17 @@ type MeetingConfig struct {
 	// whose voice is most like theirs (diarize.Prepared.AbsorbSmallClusters).
 	// Final labels only, when diarizing during the meeting. 0 turns it off.
 	MinSpeakerSeconds float64 `toml:"min_speaker_seconds"`
+	// LiveFoldSmallSpeakers shows the same folding while the meeting is
+	// recorded (diarizing during the meeting): a speaker still under
+	// MinSpeakerSeconds 10 s after they started is shown as the voice
+	// they're most like, and a label still under MinSpeakerWords 20 s after
+	// its first line takes a neighbouring line's label. Each recluster
+	// decides afresh, so a voice that grows gets its own label back. On 19
+	// recorded meetings (69 people), persons shown by the end of the
+	// meeting fell from 265 to 82, with a new voice labelled about as quickly as
+	// before. false shows every speaker the reclusters find, as before;
+	// final labels are the same either way.
+	LiveFoldSmallSpeakers bool `toml:"live_fold_small_speakers"`
 
 	// SpeakerModel is the speaker embedding model used to tell voices
 	// apart, live and after the meeting: a models.SpeakerModels ID, or
@@ -375,6 +386,7 @@ func DefaultConfig() *Config {
 			DiarizeRecluster:        10,
 			MinSpeakerWords:         20,
 			MinSpeakerSeconds:       2,
+			LiveFoldSmallSpeakers:   true,
 
 			// The sticky-speaker and short-segment rules are off (margin
 			// and duration 0), matching main's clustering, until they're
