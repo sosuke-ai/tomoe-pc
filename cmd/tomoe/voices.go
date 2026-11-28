@@ -55,7 +55,7 @@ func runVoicesLearn(cmd *cobra.Command, args []string) error {
 		return err
 	}
 	if cfg.Meeting.VoiceEngine() == "" {
-		return diarize.ErrVoiceRecognitionOff
+		return fmt.Errorf("%w: set voice_recognition = 'local' to learn voices", diarize.ErrVoiceRecognitionOff)
 	}
 	var since time.Time
 	if s, _ := cmd.Flags().GetString("since"); s != "" {
