@@ -18,7 +18,7 @@ type scoringConfig struct {
 // score returns a 0-100 score for candidate against the session inputs.
 // See docs/calendar-integration-tech-brief.md §6.5 for the rationale.
 //
-//	Start-time alignment: up to 30 (linear falloff from 0 lag to startWindow)
+//	Start-time alignment: up to 30 (full within 2 minutes, then linear falloff to startWindow)
 //	Meeting URL match:    20 (all-or-nothing when a URL substring matches)
 //	Platform hint:        10 (Meet/Teams/Zoom host detected in DESCRIPTION/LOCATION)
 //
@@ -48,10 +48,18 @@ func scoreStartAlignment(candidateStart, sessionStart time.Time, window time.Dur
 	if lag > window {
 		return 0
 	}
-	// Linear falloff: 30 at 0 lag, 0 at window.
-	ratio := float64(window-lag) / float64(window)
+	// Full marks within fullAlignment of the event's start (people join a
+	// minute or two early or late), then linear falloff to 0 at window.
+	if lag <= fullAlignment || window <= fullAlignment {
+		return 30
+	}
+	ratio := float64(window-lag) / float64(window-fullAlignment)
 	return int(30 * ratio)
 }
+
+// fullAlignment is how far a recording may start from its event's start and
+// still score full start alignment.
+const fullAlignment = 2 * time.Minute
 
 func scoreURL(candidate calendar.Event, sessionURL string) int {
 	if sessionURL == "" {
@@ -83,6 +91,9 @@ var platformHosts = map[string]string{
 func scorePlatformHint(candidate calendar.Event, platform string) int {
 	if platform == "" {
 		return 0
+	}
+	if candidate.Platform != "" && strings.EqualFold(candidate.Platform, platform) {
+		return 10 // the source says which app the meeting is on
 	}
 	host, ok := platformHosts[platform]
 	if !ok {

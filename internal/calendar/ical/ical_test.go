@@ -8,6 +8,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/sosuke-ai/tomoe-pc/calendar"
 )
 
 func openFixture(t *testing.T, name string) io.ReadCloser {
@@ -207,5 +209,31 @@ func TestProviderListEventsNon200Errors(t *testing.T) {
 	_, err = p.ListEvents(t.Context(), time.Time{}, time.Now())
 	if err == nil {
 		t.Fatal("expected error for 401")
+	}
+}
+
+func TestParseICSStatusAndAllDay(t *testing.T) {
+	const doc = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTART:20261128T150000Z\r\nDTEND:20261128T153000Z\r\nSUMMARY:Engine review\r\nSTATUS:CANCELLED\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:b@example.com\r\nDTSTART;VALUE=DATE:20261128\r\nDTEND;VALUE=DATE:20261129\r\nSUMMARY:Out of office\r\nEND:VEVENT\r\n" +
+		"BEGIN:VEVENT\r\nUID:c@example.com\r\nDTSTART:20261128T160000Z\r\nDTEND:20261128T163000Z\r\nSUMMARY:Sync\r\nSTATUS:CONFIRMED\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	from := time.Date(2026, 11, 27, 0, 0, 0, 0, time.UTC)
+	events, err := parseICS("test", strings.NewReader(doc), from, from.Add(72*time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]calendar.Event{}
+	for _, e := range events {
+		got[e.Title] = e
+	}
+	if e := got["Engine review"]; e.Status != calendar.StatusCancelled || e.Matchable() {
+		t.Errorf("cancelled event = %+v", e)
+	}
+	if e := got["Out of office"]; !e.AllDay || e.Matchable() {
+		t.Errorf("all-day event = %+v", e)
+	}
+	if e := got["Sync"]; e.Status != calendar.StatusConfirmed || e.AllDay || !e.Matchable() {
+		t.Errorf("confirmed event = %+v", e)
 	}
 }

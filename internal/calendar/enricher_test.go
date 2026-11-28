@@ -176,3 +176,26 @@ func TestEnricherProviderList(t *testing.T) {
 		t.Errorf("ProviderList = %v, want [a b]", got)
 	}
 }
+
+func TestEnrichSkipsCancelledAndAllDay(t *testing.T) {
+	base := time.Date(2026, 11, 28, 15, 0, 0, 0, time.UTC)
+	fp := &fakeProvider{name: "work", events: []calendar.Event{
+		{Title: "Cancelled sync", StartTime: base, EndTime: base.Add(30 * time.Minute), Status: calendar.StatusCancelled, Platform: "Teams"},
+		{Title: "Out of office", StartTime: base, EndTime: base.Add(24 * time.Hour), AllDay: true, Platform: "Teams"},
+	}}
+	en, err := NewDefaultEnricher(defaultCalendarCfg(), []Provider{fp})
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := calendar.MatchInput{SessionID: "s", StartTime: base.Add(time.Minute), Platform: "Teams"}
+	if ev, err := en.Enrich(context.Background(), in); err != nil || ev != nil {
+		t.Fatalf("matched %+v (%v)", ev, err)
+	}
+	// The same event, confirmed: full start alignment within 2 minutes
+	// (30) plus the source's platform (10) reaches the default threshold.
+	fp.events[0].Status = calendar.StatusConfirmed
+	en, _ = NewDefaultEnricher(defaultCalendarCfg(), []Provider{fp})
+	if ev, err := en.Enrich(context.Background(), in); err != nil || ev == nil || ev.Title != "Cancelled sync" || ev.MatchScore != 40 {
+		t.Errorf("match = %+v (%v)", ev, err)
+	}
+}

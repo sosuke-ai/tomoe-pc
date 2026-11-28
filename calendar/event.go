@@ -35,6 +35,18 @@ type Event struct {
 	EndTime    time.Time `json:"end_time"`
 	MeetingURL string    `json:"meeting_url,omitempty"`
 
+	// AllDay marks an all-day event (a holiday, an out-of-office day).
+	// All-day events are kept but never matched to a recording.
+	AllDay bool `json:"all_day,omitempty"`
+
+	// Status is StatusConfirmed, StatusTentative, StatusCancelled or "".
+	// Cancelled events are kept but never matched to a recording.
+	Status string `json:"status,omitempty"`
+
+	// Platform is the meeting app the event is on: "Teams", "Meet",
+	// "Zoom", "Webex", "Slack", or "" when unknown.
+	Platform string `json:"platform,omitempty"`
+
 	// MatchedAt records when enrichment produced this event.
 	MatchedAt time.Time `json:"matched_at"`
 
@@ -51,4 +63,17 @@ type Participant struct {
 	Email          string `json:"email,omitempty"`
 	ResponseStatus string `json:"response_status,omitempty"` // "accepted" | "declined" | "tentative" | "needsAction" | ""
 	IsOrganizer    bool   `json:"is_organizer,omitempty"`
+}
+
+// Event statuses.
+const (
+	StatusConfirmed = "confirmed"
+	StatusTentative = "tentative"
+	StatusCancelled = "cancelled"
+)
+
+// Matchable reports whether a recording can be matched to e: it is neither
+// cancelled nor all-day.
+func (e Event) Matchable() bool {
+	return !e.AllDay && e.Status != StatusCancelled
 }

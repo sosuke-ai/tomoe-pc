@@ -240,6 +240,9 @@ func (e *DefaultEnricher) listAndScore(ctx context.Context, in calendar.MatchInp
 	var scored []scoredEvent
 	for _, r := range results {
 		for _, ev := range r.events {
+			if !ev.Matchable() {
+				continue // cancelled or all-day: never what was recorded
+			}
 			total := score(ev, in, e.scoring)
 			if total <= 0 {
 				continue

@@ -19,8 +19,9 @@ func TestScoreStartAlignment(t *testing.T) {
 		wantAtMost     int
 	}{
 		{"exact", base, base, 30, 30},
-		{"1min lag", base, base.Add(time.Minute), 25, 30},
-		{"7.5min lag = midpoint", base, base.Add(7*time.Minute + 30*time.Second), 14, 16},
+		{"1min lag", base, base.Add(time.Minute), 30, 30},
+		{"2min lag is still full", base, base.Add(2 * time.Minute), 30, 30},
+		{"8.5min lag = midpoint of the falloff", base, base.Add(8*time.Minute + 30*time.Second), 14, 16},
 		{"14min lag", base, base.Add(14 * time.Minute), 0, 5},
 		{"16min lag (outside window)", base, base.Add(16 * time.Minute), 0, 0},
 		{"session started earlier", base, base.Add(-5 * time.Minute), 15, 25},

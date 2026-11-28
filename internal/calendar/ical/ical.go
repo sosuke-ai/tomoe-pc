@@ -121,6 +121,12 @@ func convertEvent(providerName string, evt *ics.VEvent, start, end time.Time) ca
 		EndTime:   end,
 	}
 
+	e.Status = normalizeEventStatus(propValue(evt, ics.ComponentPropertyStatus))
+	if dt := evt.GetProperty(ics.ComponentPropertyDtStart); dt != nil {
+		// DTSTART;VALUE=DATE:20261128 is an all-day event.
+		e.AllDay = strings.EqualFold(paramValue(dt.ICalParameters, "VALUE"), "DATE") || len(strings.TrimSpace(dt.Value)) == len("20060102")
+	}
+
 	description := propValue(evt, ics.ComponentPropertyDescription)
 	location := propValue(evt, ics.ComponentPropertyLocation)
 
@@ -204,6 +210,20 @@ func normalizeStatus(s string) string {
 		return "needsAction"
 	default:
 		return strings.ToLower(s)
+	}
+}
+
+// normalizeEventStatus maps an ICS STATUS to calendar.Event's form.
+func normalizeEventStatus(s string) string {
+	switch strings.ToUpper(strings.TrimSpace(s)) {
+	case "CONFIRMED":
+		return calendar.StatusConfirmed
+	case "TENTATIVE":
+		return calendar.StatusTentative
+	case "CANCELLED", "CANCELED":
+		return calendar.StatusCancelled
+	default:
+		return ""
 	}
 }
 
