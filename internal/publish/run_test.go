@@ -375,47 +375,17 @@ func TestConfigKeepsPublishEntries(t *testing.T) {
 	}
 }
 
-func TestFindPlugin(t *testing.T) {
-	bin := t.TempDir()
-	t.Setenv("PATH", t.TempDir()) // nothing on PATH
-	exe := filepath.Join(bin, "tomoe")
-	executable = func() (string, error) { return exe, nil }
-	defer func() { executable = os.Executable }()
-
-	if _, err := FindPlugin("mark"); err == nil || !strings.Contains(err.Error(), filepath.Join(bin, "plugins", "tomoe-mark")) {
-		t.Errorf("nothing installed: %v", err)
-	}
-
-	// Beside the executable, then in its plugins folder, which wins.
-	write := func(path string, mode os.FileMode) {
-		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte("#!/bin/sh\n"), mode); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write(filepath.Join(bin, "tomoe-mark"), 0o755)
-	if got, err := FindPlugin("mark"); err != nil || got != filepath.Join(bin, "tomoe-mark") {
-		t.Errorf("beside the executable: %q, %v", got, err)
-	}
-	write(filepath.Join(bin, "plugins", "tomoe-mark"), 0o755)
-	if got, _ := FindPlugin("mark"); got != filepath.Join(bin, "plugins", "tomoe-mark") {
-		t.Errorf("plugins folder: %q", got)
-	}
-	write(filepath.Join(bin, "plugins", "tomoe-wiki"), 0o644) // not executable: skipped
-
-	// Then PATH.
+func TestTargetsFindThePlugin(t *testing.T) {
+	// A [[publish]] entry with no command runs tomoe-<name> where
+	// plugin.Find finds it (here, on PATH).
 	onPath := t.TempDir()
-	write(filepath.Join(onPath, "tomoe-wiki"), 0o755)
-	t.Setenv("PATH", onPath)
-	if got, err := FindPlugin("wiki"); err != nil || got != filepath.Join(onPath, "tomoe-wiki") {
-		t.Errorf("on PATH: %q, %v", got, err)
+	exe := filepath.Join(onPath, "tomoe-mark")
+	if err := os.WriteFile(exe, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
 	}
-
-	// A [[publish]] entry with no command runs what was found.
+	t.Setenv("PATH", onPath)
 	targets, err := Targets([]config.PublishConfig{{Name: "mark"}}, nil)
-	if err != nil || targets[0].Publisher.(*command).argv[0] != filepath.Join(bin, "plugins", "tomoe-mark") {
+	if err != nil || targets[0].Publisher.(*command).argv[0] != exe {
 		t.Errorf("Targets without a command: %+v, %v", targets, err)
 	}
 }

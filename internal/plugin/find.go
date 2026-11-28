@@ -1,4 +1,4 @@
-package publish
+package plugin
 
 import (
 	"fmt"
@@ -11,12 +11,11 @@ import (
 // executable is Tomoe's own executable; a variable so tests can move it.
 var executable = os.Executable
 
-// FindPlugin is the executable of the plug-in a [[publish]] entry with no
-// command names: tomoe-<name> in a plugins folder beside Tomoe's own
-// executable (where the Linux tarball and Tomoe.app's Contents/MacOS ship
-// it), else beside the executable, else on PATH.
-func FindPlugin(name string) (string, error) {
-	file := "tomoe-" + name
+// Find is the plug-in executable named file ("tomoe-mark",
+// "tomoe-calendar-work"): in a plugins folder beside Tomoe's own executable
+// (where the Linux tarball and Tomoe.app's Contents/MacOS ship plug-ins),
+// else beside the executable, else on PATH.
+func Find(file string) (string, error) {
 	var dirs []string
 	if exe, err := executable(); err == nil {
 		dirs = append(dirs, filepath.Dir(exe))
@@ -43,4 +42,17 @@ func FindPlugin(name string) (string, error) {
 func isExecutable(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular() && info.Mode().Perm()&0o111 != 0
+}
+
+// ExpandHome expands a leading "~/" to the user's home folder.
+func ExpandHome(path string) string {
+	rest, ok := strings.CutPrefix(path, "~/")
+	if !ok {
+		return path
+	}
+	home, err := os.UserHomeDir()
+	if err != nil {
+		return path
+	}
+	return filepath.Join(home, rest)
 }

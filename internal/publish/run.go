@@ -16,6 +16,7 @@ import (
 
 	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
+	"github.com/sosuke-ai/tomoe-pc/internal/plugin"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 	"github.com/sosuke-ai/tomoe-pc/publish"
 )
@@ -51,7 +52,7 @@ func Targets(cfgs []config.PublishConfig, log io.Writer) ([]Target, error) {
 		}
 		command := c.Command
 		if kind == KindCommand && len(command) == 0 {
-			path, err := FindPlugin(c.Name) // a plug-in shipped with Tomoe, or installed
+			path, err := plugin.Find("tomoe-" + c.Name) // a plug-in shipped with Tomoe, or installed
 			if err != nil {
 				return nil, fmt.Errorf("[[publish]] %q: %w", c.Name, err)
 			}

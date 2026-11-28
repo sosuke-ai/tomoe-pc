@@ -1,6 +1,7 @@
 package publish
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/sosuke-ai/tomoe-pc/internal/plugin"
 	"github.com/sosuke-ai/tomoe-pc/publish"
 )
 
@@ -171,5 +173,5 @@ func (r *Receipts) lockSession(sessionID string) (unlock func(), err error) {
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, fmt.Errorf("creating receipt folder: %w", err)
 	}
-	return lockDir(dir)
+	return plugin.LockDir(context.Background(), dir)
 }
