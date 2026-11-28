@@ -95,38 +95,34 @@ func TestScoreTotal(t *testing.T) {
 	}
 }
 
-func TestPickBestAboveThreshold(t *testing.T) {
+func TestDecideNeedsAMargin(t *testing.T) {
 	base := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
 	long := calendar.Event{StartTime: base, EndTime: base.Add(8 * time.Hour)}
 	short := calendar.Event{StartTime: base, EndTime: base.Add(30 * time.Minute)}
 
-	candidates := []scoredEvent{
-		{event: long, total: 50, provider: "long"},
-		{event: short, total: 50, provider: "short"},
+	// A tie is never broken arbitrarily (not even by length).
+	if best := decide([]scoredEvent{{event: long, total: 50}, {event: short, total: 50}}, 40); best != nil {
+		t.Errorf("a tie picked %+v", best)
 	}
-	best := pickBest(candidates, 40)
-	if best == nil {
-		t.Fatal("expected a match")
+	// Nine ahead isn't enough; ten is.
+	if best := decide([]scoredEvent{{total: 49}, {total: 40}}, 40); best != nil {
+		t.Errorf("a 9-point lead picked %+v", best)
 	}
-	if best.provider != "short" {
-		t.Errorf("tie-break should prefer shorter event; got %q", best.provider)
+	best := decide([]scoredEvent{{total: 30}, {total: 50, provider: "top"}, {total: 40}}, 40)
+	if best == nil || best.provider != "top" || best.lead != 10 {
+		t.Errorf("decide = %+v, want top leading by 10", best)
 	}
-}
-
-func TestPickBestBelowThresholdReturnsNil(t *testing.T) {
-	if best := pickBest([]scoredEvent{{total: 39}}, 40); best != nil {
-		t.Errorf("expected nil at score < threshold, got %+v", best)
-	}
-	if best := pickBest([]scoredEvent{{total: 40}}, 40); best == nil {
-		t.Error("expected match at score == threshold, got nil")
+	// The top one must still clear the threshold.
+	if best := decide([]scoredEvent{{total: 39}, {total: 0}}, 40); best != nil {
+		t.Errorf("below the threshold picked %+v", best)
 	}
 }
 
 func TestCandidateWindowUnbounded(t *testing.T) {
 	start := time.Date(2026, 9, 20, 10, 0, 0, 0, time.UTC)
 	from, to := candidateWindow(start, 15*time.Minute, false)
-	if from != start.Add(-15*time.Minute) {
-		t.Errorf("from = %v, want %v", from, start.Add(-15*time.Minute))
+	if from != start.Add(-longestMeeting) {
+		t.Errorf("from = %v, want %v (meetings already under way)", from, start.Add(-longestMeeting))
 	}
 	if !to.After(start.Add(2 * time.Hour)) {
 		t.Errorf("to should be well past session start when unbounded; got %v", to)

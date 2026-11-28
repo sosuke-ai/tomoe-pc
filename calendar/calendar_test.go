@@ -3,6 +3,8 @@ package calendar_test
 import (
 	"context"
 	"encoding/json"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -243,15 +245,78 @@ func TestWireShape(t *testing.T) {
 	if string(req) != want {
 		t.Errorf("request:\n got %s\nwant %s", req, want)
 	}
+}
+
+// protocolAnswer is the answer docs/calendar.md shows, word for word (with
+// all_day true here, so every field is non-zero).
+const protocolAnswer = `{
+  "version": 1,
+  "events": [
+    {
+      "event_id": "AAMkAG...",
+      "title": "Weekly sync",
+      "start_time": "2026-11-28T10:00:00-05:00",
+      "end_time": "2026-11-28T10:30:00-05:00",
+      "all_day": true,
+      "status": "confirmed",
+      "my_response": "accepted",
+      "meeting_url": "https://teams.microsoft.com/l/meetup-join/...",
+      "platform": "Teams",
+      "organizer": { "name": "Ada Lovelace", "email": "ada@example.com" },
+      "participants": [
+        { "name": "Ada Lovelace", "email": "ada@example.com", "response_status": "accepted", "is_organizer": true },
+        { "name": "Alan Turing", "email": "alan@example.com", "response_status": "tentative" }
+      ],
+      "participant_count": 2
+    }
+  ]
+}`
+
+// TestResponseRoundTrip: every field of a protocol answer decodes into the
+// public types (nothing silently dropped) and survives a round trip.
+func TestResponseRoundTrip(t *testing.T) {
+	dec := json.NewDecoder(strings.NewReader(protocolAnswer))
+	dec.DisallowUnknownFields() // a field the Go types lack would be dropped
 	var resp calendar.Response
-	if err := json.Unmarshal([]byte(`{"version":1,"events":[{"event_id":"e","title":"T","start_time":"2026-11-28T10:00:00-05:00","end_time":"2026-11-28T10:30:00-05:00",
-		"all_day":false,"status":"tentative","platform":"Teams","meeting_url":"https://x","organizer":{"name":"Ada Lovelace","email":"ada@example.com"},
-		"participants":[{"name":"Alan Turing","response_status":"accepted","is_organizer":false}],"participant_count":7}]}`), &resp); err != nil {
+	if err := dec.Decode(&resp); err != nil {
 		t.Fatal(err)
 	}
+	if len(resp.Events) != 1 {
+		t.Fatalf("events = %+v", resp.Events)
+	}
 	ev := resp.Events[0]
-	if ev.EventID != "e" || ev.Status != "tentative" || ev.Platform != "Teams" || ev.Organizer.Email != "ada@example.com" ||
-		ev.Participants[0].ResponseStatus != "accepted" || ev.ParticipantCount != 7 || !ev.Matchable() {
+	start := time.Date(2026, 11, 28, 15, 0, 0, 0, time.UTC)
+	if ev.EventID != "AAMkAG..." || ev.Title != "Weekly sync" || !ev.StartTime.Equal(start) || !ev.EndTime.Equal(start.Add(30*time.Minute)) ||
+		!ev.AllDay || ev.Status != calendar.StatusConfirmed || ev.MyResponse != calendar.ResponseAccepted ||
+		ev.MeetingURL != "https://teams.microsoft.com/l/meetup-join/..." || ev.Platform != "Teams" || ev.ParticipantCount != 2 {
 		t.Errorf("event = %+v", ev)
 	}
+	if ev.Organizer == nil || ev.Organizer.Name != "Ada Lovelace" || ev.Organizer.Email != "ada@example.com" {
+		t.Errorf("organizer = %+v", ev.Organizer)
+	}
+	if len(ev.Participants) != 2 || !ev.Participants[0].IsOrganizer || ev.Participants[1].ResponseStatus != calendar.ResponseTentative ||
+		ev.Participants[1].Email != "alan@example.com" {
+		t.Errorf("participants = %+v", ev.Participants)
+	}
+
+	again, err := json.Marshal(resp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var back calendar.Response
+	if err := json.Unmarshal(again, &back); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(normalize(back), normalize(resp)) {
+		t.Errorf("round trip changed the answer:\n%+v\n%+v", back, resp)
+	}
+}
+
+// normalize puts an answer's times in UTC, so DeepEqual compares instants.
+func normalize(r calendar.Response) calendar.Response {
+	for i := range r.Events {
+		r.Events[i].StartTime = r.Events[i].StartTime.UTC()
+		r.Events[i].EndTime = r.Events[i].EndTime.UTC()
+	}
+	return r
 }

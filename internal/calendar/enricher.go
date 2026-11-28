@@ -3,7 +3,9 @@ package calendar
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log"
+	"strings"
 	"sync"
 	"time"
 
@@ -69,12 +71,18 @@ func NewDefaultEnricher(cfg config.CalendarConfig, providers []Provider) (*Defau
 // Enrich implements calendar.Enricher.
 //
 // Flow:
-//  1. List events from every provider in parallel, over an asymmetric window
-//     around the session start.
-//  2. Heuristic score (start alignment + URL + platform).
-//  3. If a Jev adjudicator is installed AND scoring is ambiguous, ask Jev
-//     for a topic match on each affected candidate. See scoresAreAmbiguous.
-//  4. Return the top-scoring candidate above the threshold, or nil.
+//  1. List events from every provider in parallel, over a window around the
+//     session start that also takes in meetings already under way.
+//  2. Keep the plausible candidates (see listAndScore), the same event from
+//     two sources once, and score them (start alignment + URL + platform).
+//  3. A lone candidate matches whatever its score: it is the only event at
+//     that time, and most recordings are started by hand, which tells the
+//     matcher nothing but the time.
+//  4. Of several, the top one matches only when it clears the threshold
+//     and leads the next by matchMargin. Otherwise a Jev adjudicator, if
+//     installed, is asked about the candidates' topics and the rule is
+//     applied again; without one there is no match. Overlapping events are
+//     never picked between arbitrarily.
 func (e *DefaultEnricher) Enrich(ctx context.Context, in calendar.MatchInput) (*calendar.Event, error) {
 	if e == nil || len(e.providers) == 0 {
 		return nil, nil
@@ -86,24 +94,38 @@ func (e *DefaultEnricher) Enrich(ctx context.Context, in calendar.MatchInput) (*
 	from, to := candidateWindow(in.StartTime, e.scoring.startWindow, e.scoring.endBounded)
 
 	scored := e.listAndScore(ctx, in, from, to)
-	if len(scored) == 0 {
+	switch len(scored) {
+	case 0:
+		return nil, nil
+	case 1:
+		return matched(scored[0], ReasonOnlyEvent), nil
+	}
+	if best := decide(scored, e.scoring.scoreThreshold); best != nil {
+		return matched(*best, fmt.Sprintf("highest score, %d ahead of the next", best.lead)), nil
+	}
+	// Jev topic adjudication: only when the heuristic alone can't decide.
+	if e.jev == nil || in.Transcript == "" {
 		return nil, nil
 	}
-
-	// Jev topic adjudication — only when the heuristic alone is ambiguous.
-	if e.jev != nil && in.Transcript != "" && scoresAreAmbiguous(scored, e.scoring.scoreThreshold) {
-		e.applyJev(ctx, in.Transcript, scored)
+	e.applyJev(ctx, in.Transcript, scored)
+	if best := decide(scored, e.scoring.scoreThreshold); best != nil {
+		return matched(*best, fmt.Sprintf("highest score with the topic check, %d ahead of the next", best.lead)), nil
 	}
+	return nil, nil
+}
 
-	best := pickBest(scored, e.scoring.scoreThreshold)
-	if best == nil {
-		return nil, nil
-	}
+// ReasonOnlyEvent is the MatchReason of a match that was the only
+// plausible event at the recording's time.
+const ReasonOnlyEvent = "only event at that time"
+
+// matched is the Event a winning candidate becomes.
+func matched(best scoredEvent, reason string) *calendar.Event {
 	out := best.event
 	out.Provider = best.provider
 	out.MatchedAt = time.Now()
 	out.MatchScore = best.total
-	return &out, nil
+	out.MatchReason = reason
+	return &out
 }
 
 // applyJev asks the adjudicator about every candidate that could plausibly
@@ -140,7 +162,7 @@ func (e *DefaultEnricher) applyJev(ctx context.Context, transcript string, score
 
 // tieBreakYesWinners asks Jev, in a single call, which of the yes-boosted
 // candidates the transcript is actually about. Losers have their yes-boost
-// cleared so pickBest picks the true winner. If Jev says "none", ALL
+// cleared so decide picks the true winner. If Jev says "none", ALL
 // yes-boosts are cleared and the matcher falls back to heuristic-only
 // scoring (typically leaving no candidate above threshold, i.e. no match).
 func (e *DefaultEnricher) tieBreakYesWinners(ctx context.Context, transcript string, scored []scoredEvent, yesIdx []int) {
@@ -155,8 +177,8 @@ func (e *DefaultEnricher) tieBreakYesWinners(ctx context.Context, transcript str
 	}
 	switch outcome {
 	case TieBreakUndecided:
-		// Below margin — leave every yes-boost in place; heuristic tie-break
-		// (shortest event) decides.
+		// Below margin — leave every yes-boost in place; they cancel out,
+		// so decide finds no clear winner unless the heuristic had one.
 		return
 	case TieBreakNone:
 		// Jev is confident none of them matches — drop every yes-boost.
@@ -185,36 +207,18 @@ func (e *DefaultEnricher) tieBreakYesWinners(ctx context.Context, transcript str
 	}
 }
 
-// scoresAreAmbiguous returns true when the heuristic result is worth
-// spending a Jev call on: either the top score is below threshold but at
-// least 20 (so a Jev boost could flip it), or the top two candidates are
-// within 10 points of each other (a plausible tie).
-func scoresAreAmbiguous(scored []scoredEvent, threshold int) bool {
-	if len(scored) == 0 {
-		return false
-	}
-	top := scored[0].total
-	second := 0
-	for _, s := range scored[1:] {
-		if s.total > top {
-			second = top
-			top = s.total
-		} else if s.total > second {
-			second = s.total
-		}
-	}
-	if top >= 20 && top < threshold {
-		return true
-	}
-	if top >= threshold && (top-second) <= 10 && second >= 20 {
-		return true
-	}
-	return false
-}
-
-// listAndScore fans out to every Provider in parallel, then scores. Provider
-// errors are logged and skipped so a broken feed doesn't fail the whole
-// enrichment.
+// listAndScore fans out to every Provider in parallel, keeps the
+// candidates and scores them. Provider errors are logged and skipped so a
+// broken feed doesn't fail the whole enrichment.
+//
+// A candidate is an event that is neither cancelled nor all-day, and is
+// plausible: it starts within the start window of the recording, or the
+// recording started while it was on (people join late; a recording started
+// by hand often starts mid-meeting). An event the calendar's owner declined
+// never matches on time alone; it, like any other event, is a candidate on
+// stronger evidence, its join URL in the meeting window's title. The same
+// event from two sources (same event_id, or same title and start) is kept
+// once, at its higher score.
 func (e *DefaultEnricher) listAndScore(ctx context.Context, in calendar.MatchInput, from, to time.Time) []scoredEvent {
 	type providerResult struct {
 		provider string
@@ -243,14 +247,47 @@ func (e *DefaultEnricher) listAndScore(ctx context.Context, in calendar.MatchInp
 			if !ev.Matchable() {
 				continue // cancelled or all-day: never what was recorded
 			}
-			total := score(ev, in, e.scoring)
-			if total <= 0 {
+			byURL := scoreURL(ev, in.MeetingURL) > 0
+			if !byURL && (ev.MyResponse == calendar.ResponseDeclined || !plausible(ev, in.StartTime, e.scoring.startWindow)) {
 				continue
 			}
-			scored = append(scored, scoredEvent{event: ev, total: total, provider: r.provider})
+			c := scoredEvent{event: ev, total: score(ev, in, e.scoring), provider: r.provider}
+			if i := sameEvent(scored, ev); i >= 0 {
+				if c.total > scored[i].total {
+					scored[i] = c
+				}
+				continue
+			}
+			scored = append(scored, c)
 		}
 	}
 	return scored
+}
+
+// plausible reports whether ev could be what a recording started at start
+// was: it starts within window of start, or start falls inside it.
+func plausible(ev calendar.Event, start time.Time, window time.Duration) bool {
+	lag := start.Sub(ev.StartTime)
+	if lag < 0 {
+		lag = -lag
+	}
+	if lag <= window {
+		return true
+	}
+	return !start.Before(ev.StartTime) && start.Before(ev.EndTime)
+}
+
+// sameEvent is the index in scored of ev from another source, or -1.
+func sameEvent(scored []scoredEvent, ev calendar.Event) int {
+	for i, c := range scored {
+		if ev.EventID != "" && c.event.EventID == ev.EventID {
+			return i
+		}
+		if c.event.StartTime.Equal(ev.StartTime) && strings.EqualFold(oneLine(c.event.Title), oneLine(ev.Title)) {
+			return i
+		}
+	}
+	return -1
 }
 
 func (e *DefaultEnricher) listWithCache(ctx context.Context, p Provider, from, to time.Time) ([]calendar.Event, error) {

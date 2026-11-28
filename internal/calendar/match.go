@@ -106,33 +106,35 @@ func scorePlatformHint(candidate calendar.Event, platform string) int {
 	return 0
 }
 
-// pickBest chooses the best candidate above threshold, with the tie-break
-// rules from §6.5: highest score wins; on a tie, the shortest event wins.
-// Returns nil when nothing clears the threshold.
-func pickBest(candidates []scoredEvent, threshold int) *scoredEvent {
-	var best *scoredEvent
+// matchMargin is how far the top candidate must lead the next for a score
+// to decide between several.
+const matchMargin = 10
+
+// decide is the top candidate when it clears threshold and leads the next
+// by matchMargin, or nil: of several plausible events, none is picked on a
+// near tie. lead is set on the one returned.
+func decide(candidates []scoredEvent, threshold int) *scoredEvent {
+	if len(candidates) == 0 {
+		return nil
+	}
+	top, second := -1, -1
 	for i := range candidates {
-		c := &candidates[i]
-		if c.total < threshold {
-			continue
-		}
-		if best == nil {
-			best = c
-			continue
-		}
-		if c.total > best.total {
-			best = c
-			continue
-		}
-		if c.total == best.total {
-			cDur := c.event.EndTime.Sub(c.event.StartTime)
-			bDur := best.event.EndTime.Sub(best.event.StartTime)
-			if cDur > 0 && (bDur <= 0 || cDur < bDur) {
-				best = c
-			}
+		switch {
+		case top < 0 || candidates[i].total > candidates[top].total:
+			top, second = i, top
+		case second < 0 || candidates[i].total > candidates[second].total:
+			second = i
 		}
 	}
-	return best
+	best := candidates[top]
+	best.lead = best.total
+	if second >= 0 {
+		best.lead = best.total - candidates[second].total
+	}
+	if best.total < threshold || best.lead < matchMargin {
+		return nil
+	}
+	return &best
 }
 
 // scoredEvent pairs an event with its heuristic score and the source
@@ -141,13 +143,19 @@ type scoredEvent struct {
 	event    calendar.Event
 	total    int
 	provider string
+	lead     int // points ahead of the next candidate (set by decide)
 }
+
+// longestMeeting is how long before a recording's start an event may have
+// begun and still be under way when the recording started.
+const longestMeeting = 12 * time.Hour
 
 // candidateWindow computes the [from, to] window a provider should list
 // events in for a given session, given the configured start-window and
-// end-window-bound settings.
+// end-window-bound settings. It reaches back far enough to take in a
+// meeting already under way when the recording started.
 func candidateWindow(sessionStart time.Time, startWindow time.Duration, endBounded bool) (from, to time.Time) {
-	from = sessionStart.Add(-startWindow)
+	from = sessionStart.Add(-max(startWindow, longestMeeting))
 	if endBounded {
 		to = sessionStart.Add(startWindow).Add(2 * time.Hour) // typical max meeting run-over
 	} else {

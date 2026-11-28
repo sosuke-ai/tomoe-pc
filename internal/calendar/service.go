@@ -123,6 +123,7 @@ func buildSources(cfg config.CalendarConfig, days *DayCache, clk clock, log io.W
 					_, _ = fmt.Fprintf(log, "calendar: [[calendar.ical]] %q left out: %v\n", entry.Name, err)
 					continue
 				}
+				p.SetMyEmails(cfg.MyEmails)
 				icals = append(icals, p)
 			}
 		case "plugin":
@@ -255,7 +256,7 @@ func (s *Service) Match(ctx context.Context, in calendar.MatchInput) *calendar.E
 			}
 		}
 		cached.CalendarEvent = ev
-		s.logf("calendar: session %s is %q (%s, score %d)", in.SessionID, ev.Title, ev.Provider, ev.MatchScore)
+		s.logf("calendar: session %s is %q (%s; %s, score %d)", in.SessionID, ev.Title, ev.Provider, ev.MatchReason, ev.MatchScore)
 	}
 	if s.matches != nil {
 		if err := s.matches.Save(cached); err != nil {

@@ -230,6 +230,8 @@ func (p *pluginSource) clean(events []calendar.Event, from, to time.Time) []cale
 		ev.MatchedAt = time.Time{}
 		ev.MatchScore = 0
 		ev.Status = normalizeStatus(ev.Status)
+		ev.MyResponse = normalizeResponse(ev.MyResponse)
+		ev.MatchReason = ""
 		if ev.MeetingURL == "" {
 			ev.MeetingURL = joinurl.Find(ev.Title)
 		}
@@ -259,6 +261,16 @@ func normalizeStatus(s string) string {
 		return calendar.StatusCancelled
 	default:
 		return s
+	}
+}
+
+// normalizeResponse is an answer to an invite as the protocol spells it.
+func normalizeResponse(s string) string {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "needsaction", "needs-action", "needs_action":
+		return calendar.ResponseNeedsAction
+	default:
+		return strings.ToLower(strings.TrimSpace(s))
 	}
 }
 

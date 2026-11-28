@@ -237,3 +237,28 @@ func TestParseICSStatusAndAllDay(t *testing.T) {
 		t.Errorf("confirmed event = %+v", e)
 	}
 }
+
+func TestProviderMyResponseFromMyEmails(t *testing.T) {
+	const doc = "BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//Test//EN\r\n" +
+		"BEGIN:VEVENT\r\nUID:a@example.com\r\nDTSTART:20261128T150000Z\r\nDTEND:20261128T153000Z\r\nSUMMARY:Engine review\r\n" +
+		"ORGANIZER;CN=Ada Lovelace:mailto:ada@example.com\r\n" +
+		"ATTENDEE;CN=Ada Lovelace;PARTSTAT=ACCEPTED:mailto:ada@example.com\r\n" +
+		"ATTENDEE;CN=Alan Turing;PARTSTAT=DECLINED:mailto:Alan@Example.com\r\nEND:VEVENT\r\n" +
+		"END:VCALENDAR\r\n"
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = w.Write([]byte(doc)) }))
+	defer srv.Close()
+	p, err := New("Personal", srv.URL, srv.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	from := time.Date(2026, 11, 28, 0, 0, 0, 0, time.UTC)
+	events, err := p.ListEvents(t.Context(), from, from.Add(24*time.Hour))
+	if err != nil || len(events) != 1 || events[0].MyResponse != "" {
+		t.Fatalf("without my_emails: %+v, %v", events, err)
+	}
+	p.SetMyEmails([]string{" alan@example.com "})
+	events, _ = p.ListEvents(t.Context(), from, from.Add(24*time.Hour))
+	if events[0].MyResponse != calendar.ResponseDeclined {
+		t.Errorf("MyResponse = %q, want declined", events[0].MyResponse)
+	}
+}

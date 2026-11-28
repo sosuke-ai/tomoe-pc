@@ -36,6 +36,19 @@ type Provider struct {
 	name   string
 	url    string
 	client *http.Client
+	// myEmails are the owner's addresses, lower-cased (see SetMyEmails).
+	myEmails map[string]bool
+}
+
+// SetMyEmails names the calendar owner's own addresses: an event's
+// ATTENDEE with one of them gives the event's MyResponse.
+func (p *Provider) SetMyEmails(emails []string) {
+	p.myEmails = map[string]bool{}
+	for _, e := range emails {
+		if e = strings.ToLower(strings.TrimSpace(e)); e != "" {
+			p.myEmails[e] = true
+		}
+	}
 }
 
 // New constructs a Provider for one ICS URL. Pass nil for client to use a
@@ -72,7 +85,28 @@ func (p *Provider) ListEvents(ctx context.Context, from, to time.Time) ([]calend
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, fmt.Errorf("ical %q: GET returned %s", p.name, resp.Status)
 	}
-	return parseICS(p.name, resp.Body, from, to)
+	events, err := parseICS(p.name, resp.Body, from, to)
+	if err != nil {
+		return nil, err
+	}
+	setMyResponse(events, p.myEmails)
+	return events, nil
+}
+
+// setMyResponse fills each event's MyResponse from the ATTENDEE that is the
+// owner (one of mine), when there is one.
+func setMyResponse(events []calendar.Event, mine map[string]bool) {
+	if len(mine) == 0 {
+		return
+	}
+	for i := range events {
+		for _, p := range events[i].Participants {
+			if mine[strings.ToLower(p.Email)] {
+				events[i].MyResponse = p.ResponseStatus
+				break
+			}
+		}
+	}
 }
 
 // parseICS reads an ICS document and returns the events whose start falls

@@ -181,6 +181,7 @@ func TestPluginRequestAndDecode(t *testing.T) {
 			{"name": "Alan Turing", "email": "alan@example.com", "response_status": "tentative"},
 		},
 		"source": "spoofed", "provider": "spoofed", "match_score": 99,
+		"my_response":       "NeedsAction",
 		"some_future_field": true,
 	}))
 	clk := &fakeClock{t: at(9, 0)}
@@ -214,7 +215,8 @@ func TestPluginRequestAndDecode(t *testing.T) {
 		t.Fatalf("events = %+v", day.Events)
 	}
 	ev := day.Events[0]
-	if ev.Title != "Analytical engines" || ev.Status != "confirmed" || ev.Platform != "Teams" || ev.Organizer.Name != "Ada Lovelace" {
+	if ev.Title != "Analytical engines" || ev.Status != "confirmed" || ev.Platform != "Teams" || ev.Organizer.Name != "Ada Lovelace" ||
+		ev.MyResponse != calendar.ResponseNeedsAction {
 		t.Errorf("event = %+v", ev)
 	}
 	if len(ev.Participants) != 2 || ev.Participants[1].ResponseStatus != "tentative" || !ev.Participants[0].IsOrganizer || ev.ParticipantCount != 2 {

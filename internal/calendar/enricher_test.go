@@ -199,3 +199,84 @@ func TestEnrichSkipsCancelledAndAllDay(t *testing.T) {
 		t.Errorf("match = %+v (%v)", ev, err)
 	}
 }
+
+// Recordings started by hand carry only their start time: the rules for
+// matching on time alone.
+func TestEnrichOnTimeAlone(t *testing.T) {
+	base := time.Date(2026, 11, 28, 15, 0, 0, 0, time.UTC)
+	ev := func(title string, start time.Time, minutes int, extra func(*calendar.Event)) calendar.Event {
+		e := calendar.Event{EventID: title, Title: title, StartTime: start, EndTime: start.Add(time.Duration(minutes) * time.Minute)}
+		if extra != nil {
+			extra(&e)
+		}
+		return e
+	}
+	teams := func(e *calendar.Event) { e.Platform = "Teams" }
+	tests := []struct {
+		name    string
+		events  []calendar.Event
+		start   time.Time
+		url     string
+		app     string // the meeting app Tomoe detected
+		want    string // "" for no match
+		reason  string
+		sources int // providers the events are split over (1 or 2)
+	}{
+		{name: "hotkey recording 4 min late into a lone event", events: []calendar.Event{ev("Analytical engines", base, 30, nil)},
+			start: base.Add(4 * time.Minute), want: "Analytical engines", reason: ReasonOnlyEvent},
+		{name: "started 12 min into a 30-min event", events: []calendar.Event{ev("Analytical engines", base, 30, nil)},
+			start: base.Add(12 * time.Minute), want: "Analytical engines", reason: ReasonOnlyEvent},
+		{name: "started 40 min into a 2-hour workshop", events: []calendar.Event{ev("Workshop", base, 120, nil)},
+			start: base.Add(40 * time.Minute), want: "Workshop", reason: ReasonOnlyEvent},
+		{name: "after the event ended", events: []calendar.Event{ev("Analytical engines", base, 30, nil)},
+			start: base.Add(31 * time.Minute)},
+		{name: "two overlapping events", events: []calendar.Event{ev("Engines", base, 30, nil), ev("Looms", base.Add(5*time.Minute), 30, nil)},
+			start: base.Add(6 * time.Minute)},
+		{name: "a declined lone event", events: []calendar.Event{ev("Engines", base, 30, func(e *calendar.Event) { e.MyResponse = calendar.ResponseDeclined })},
+			start: base.Add(time.Minute)},
+		{name: "a declined event matches on its join URL", events: []calendar.Event{ev("Engines", base, 30, func(e *calendar.Event) {
+			e.MyResponse = calendar.ResponseDeclined
+			e.MeetingURL = "https://meet.google.com/abc-defg-hij"
+		})}, start: base.Add(time.Minute), url: "https://meet.google.com/abc-defg-hij", want: "Engines", reason: ReasonOnlyEvent},
+		{name: "a declined event beside a lone plausible one", events: []calendar.Event{
+			ev("Declined", base, 30, func(e *calendar.Event) { e.MyResponse = calendar.ResponseDeclined }), ev("Accepted", base, 30, nil)},
+			start: base.Add(time.Minute), want: "Accepted", reason: ReasonOnlyEvent},
+		{name: "cancelled and all-day events don't count", events: []calendar.Event{
+			ev("Cancelled", base, 30, func(e *calendar.Event) { e.Status = calendar.StatusCancelled }),
+			ev("Out of office", base.Add(-15*time.Hour), 24*60, func(e *calendar.Event) { e.AllDay = true }),
+			ev("Engines", base, 30, nil)},
+			start: base.Add(time.Minute), want: "Engines", reason: ReasonOnlyEvent},
+		{name: "the same event from two sources is one event", events: []calendar.Event{ev("Engines", base, 30, nil), ev("Engines", base, 30, func(e *calendar.Event) { e.EventID = "other-id" })},
+			start: base.Add(time.Minute), want: "Engines", reason: ReasonOnlyEvent, sources: 2},
+		{name: "a clear winner among several", events: []calendar.Event{
+			ev("On time", base, 30, teams), ev("Started 40 min ago", base.Add(-40*time.Minute), 60, teams)},
+			start: base, app: "Teams", want: "On time", reason: "highest score, 30 ahead of the next"},
+		{name: "several, none clearing the threshold", events: []calendar.Event{
+			ev("On time", base, 30, nil), ev("Started 40 min ago", base.Add(-40*time.Minute), 60, nil)},
+			start: base},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			providers := []Provider{&fakeProvider{name: "work", events: tt.events}}
+			if tt.sources == 2 {
+				providers = []Provider{&fakeProvider{name: "work", events: tt.events[:1]}, &fakeProvider{name: "ics", events: tt.events[1:]}}
+			}
+			en, err := NewDefaultEnricher(defaultCalendarCfg(), providers)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, err := en.Enrich(context.Background(), calendar.MatchInput{SessionID: "s", StartTime: tt.start, MeetingURL: tt.url, Platform: tt.app})
+			if err != nil {
+				t.Fatal(err)
+			}
+			switch {
+			case tt.want == "" && got != nil:
+				t.Errorf("matched %q (%s)", got.Title, got.MatchReason)
+			case tt.want != "" && (got == nil || got.Title != tt.want):
+				t.Errorf("match = %+v, want %q", got, tt.want)
+			case got != nil && got.MatchReason != tt.reason:
+				t.Errorf("reason = %q, want %q", got.MatchReason, tt.reason)
+			}
+		})
+	}
+}

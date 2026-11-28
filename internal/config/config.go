@@ -350,16 +350,20 @@ func (m MeetingConfig) VideoHintTiming() (learn, check time.Duration) {
 // CalendarConfig holds calendar-integration settings. Off by default.
 // See docs/calendar-integration-tech-brief.md for the design.
 type CalendarConfig struct {
-	Enabled                 bool                      `toml:"enabled"`
-	Providers               []string                  `toml:"providers"`                  // "ical", "plugin"; auto-populated when empty from the entries below
-	MatchStartWindowMinutes int                       `toml:"match_start_window_minutes"` // tolerance for session-start ↔ event-start
-	MatchEndWindowBound     bool                      `toml:"match_end_window_bound"`     // false = unbounded (meetings run long)
-	MatchScoreThreshold     int                       `toml:"match_score_threshold"`      // events below this are "no match"
-	CacheTTLSeconds         int                       `toml:"cache_ttl_seconds"`          // in-memory provider-result cache TTL
-	Jev                     JevConfig                 `toml:"jev"`
-	ICal                    []ICalConfig              `toml:"ical"`
-	Plugins                 []CalendarPluginConfig    `toml:"plugin,omitempty"`
-	ParticipantResolver     ParticipantResolverConfig `toml:"participant_resolver"`
+	Enabled                 bool     `toml:"enabled"`
+	Providers               []string `toml:"providers"`                  // "ical", "plugin"; auto-populated when empty from the entries below
+	MatchStartWindowMinutes int      `toml:"match_start_window_minutes"` // tolerance for session-start ↔ event-start
+	MatchEndWindowBound     bool     `toml:"match_end_window_bound"`     // false = unbounded (meetings run long)
+	MatchScoreThreshold     int      `toml:"match_score_threshold"`      // events below this are "no match"
+	CacheTTLSeconds         int      `toml:"cache_ttl_seconds"`          // in-memory provider-result cache TTL
+	// MyEmails are the calendar owner's own addresses: an ICS event's
+	// ATTENDEE with one of them says how they answered the invite (a
+	// declined event never matches on time alone). Optional.
+	MyEmails            []string                  `toml:"my_emails,omitempty"`
+	Jev                 JevConfig                 `toml:"jev"`
+	ICal                []ICalConfig              `toml:"ical"`
+	Plugins             []CalendarPluginConfig    `toml:"plugin,omitempty"`
+	ParticipantResolver ParticipantResolverConfig `toml:"participant_resolver"`
 }
 
 // CalendarPluginConfig is one calendar source plug-in: a [[calendar.plugin]]

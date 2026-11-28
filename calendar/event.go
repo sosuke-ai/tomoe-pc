@@ -47,12 +47,23 @@ type Event struct {
 	// "Zoom", "Webex", "Slack", or "" when unknown.
 	Platform string `json:"platform,omitempty"`
 
+	// MyResponse is the calendar owner's own answer to the invite:
+	// ResponseAccepted, ResponseDeclined, ResponseTentative,
+	// ResponseNeedsAction, or "" (unknown, or the owner organised it). A
+	// declined event never matches on time alone, only on stronger
+	// evidence (its join URL).
+	MyResponse string `json:"my_response,omitempty"`
+
 	// MatchedAt records when enrichment produced this event.
 	MatchedAt time.Time `json:"matched_at"`
 
 	// MatchScore is the 0–100 score the matcher produced. Retained for
 	// debugging; not surfaced by default in the frontend.
 	MatchScore int `json:"match_score,omitempty"`
+
+	// MatchReason says why the matcher picked this event ("only event at
+	// that time", ...). For debugging, like MatchScore.
+	MatchReason string `json:"match_reason,omitempty"`
 }
 
 // Participant is one attendee on an Event. Fields are optional because
@@ -64,6 +75,14 @@ type Participant struct {
 	ResponseStatus string `json:"response_status,omitempty"` // "accepted" | "declined" | "tentative" | "needsAction" | ""
 	IsOrganizer    bool   `json:"is_organizer,omitempty"`
 }
+
+// Answers to an invite: Event.MyResponse and Participant.ResponseStatus.
+const (
+	ResponseAccepted    = "accepted"
+	ResponseDeclined    = "declined"
+	ResponseTentative   = "tentative"
+	ResponseNeedsAction = "needsAction"
+)
 
 // Event statuses.
 const (
