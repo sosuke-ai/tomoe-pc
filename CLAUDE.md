@@ -11,7 +11,7 @@ Two modes of operation:
 
 - **License:** GPLv3
 - **Language:** Go 1.22+
-- **Target OS:** Ubuntu Linux 24.04+ (X11 primary, Wayland best-effort) — shipping today. macOS — builds and runs (CLI, GUI, meeting mode); remaining work in `docs/macos-support.md`.
+- **Target OS:** Ubuntu Linux 24.04+ (X11, and GNOME Wayland via `tomoe setup wayland`: see `docs/wayland.md`) — shipping today. macOS — builds and runs (CLI, GUI, meeting mode); remaining work in `docs/macos-support.md`.
 - **Audio:** PipeWire (with PulseAudio compat layer) via malgo/miniaudio
 - **GPU:** NVIDIA CUDA via ONNX Runtime, automatic CPU fallback
 - **GUI:** Wails v2 + React + TypeScript + Vite
@@ -57,6 +57,7 @@ Mic Capturer → StreamCapturer → VAD → Transcribe(lang) → Segment
 ### Key Design Decisions
 
 - **X11 hotkey grabs**: Direct `XGrabKey` via cgo (not golang-design/hotkey). Grabs all combinations of NumLock/CapsLock/ScrollLock masks. Single dispatch loop per process, shared across all listeners.
+- **GNOME Wayland**: no X grabs there. GNOME custom shortcuts run `tomoe toggle …`, which reaches the daemon over `$XDG_RUNTIME_DIR/tomoe/daemon.sock` (`internal/control`). A bundled GNOME Shell extension (`internal/gnome/extension`) sets the clipboard, pastes (terminal-aware) and names windows by PID over D-Bus. The daemon also leaves a key to GNOME on X11 when a Tomoe shortcut holds it. See `docs/wayland.md`.
 - **Hotkey re-grab**: Audio device operations (malgo/PulseAudio) can interfere with X11 key grabs. `hotkey.ReGrabAll()` is called after every coordinator stop to restore grabs.
 - **Terminal-aware paste**: `isTerminalFocused()` queries `WM_CLASS` via `xprop -id $(xdotool getactivewindow)` to detect terminal emulators and send the correct paste keystroke.
 - **Signal handler fix**: ONNX Runtime / WebKit install SIGSEGV handlers without `SA_ONSTACK`, crashing Go goroutines on alternate signal stacks. `sigfix.AfterSherpa()` patches this on every frontend-bound method call.
@@ -189,6 +190,8 @@ tomoe model download      # Force re-download model
 tomoe model status        # Show model info + integrity check
 tomoe devices             # List audio input devices
 tomoe config              # Print current config
+tomoe toggle dictation|meeting  # Toggle in the running daemon (what GNOME Wayland shortcuts run)
+tomoe setup wayland       # GNOME shortcuts + Tomoe Shell extension for Wayland (--remove undoes)
 tomoe session replay <id> # Replay a session's audio: default pipeline vs current config
 tomoe eval <media> --ref <transcript>  # Score every pass against a reviewed transcript (see docs/speaker-attribution-research.md)
 tomoe tune <id> --ref <transcript>     # Find the best speaker-naming settings from a session recorded for tuning

@@ -1,0 +1,8 @@
+{
+  "uuid": "tomoe@sosuke.ai",
+  "name": "Tomoe",
+  "description": "Lets the Tomoe dictation daemon paste what you say into the focused window, set the clipboard, and name the app a meeting runs in, on GNOME Wayland. It offers a D-Bus service on your session bus (ai.sosuke.Tomoe.Shell); it does nothing on its own.",
+  "shell-version": ["46", "47", "48", "49", "50"],
+  "url": "https://github.com/sosuke-ai/tomoe-pc",
+  "version": 1
+}

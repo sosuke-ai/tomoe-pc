@@ -46,6 +46,7 @@ func TestTypeTextX11DisplayServer(t *testing.T) {
 
 func TestTypeTextWaylandDisplayServer(t *testing.T) {
 	t.Setenv("PATH", t.TempDir())
+	t.Setenv("XDG_CURRENT_DESKTOP", "sway") // not GNOME: wtype is the path
 	w := &linuxWriter{displayServer: "wayland"}
 	err := w.TypeText("test")
 	if err == nil || !strings.Contains(err.Error(), "wtype") {
@@ -58,5 +59,45 @@ func TestTypeTextEmptyString(t *testing.T) {
 	err := w.TypeText("")
 	if err == nil {
 		t.Fatal("TypeText('') on unknown display server should still return error")
+	}
+}
+
+type fakeShell struct {
+	running   bool
+	clipboard string
+	pasted    string
+	keys      string
+}
+
+func (f *fakeShell) Available() (uint32, bool)      { return 1, f.running }
+func (f *fakeShell) SetClipboard(text string) error { f.clipboard = text; return nil }
+func (f *fakeShell) Paste(text string) (string, error) {
+	f.pasted = text
+	return f.keys, nil
+}
+
+func TestWaylandUsesGNOMEExtension(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	f := &fakeShell{running: true, keys: "ctrl+shift+v"}
+	w := &linuxWriter{displayServer: "wayland", shell: f}
+	if err := w.Write("héllo"); err != nil || f.clipboard != "héllo" {
+		t.Errorf("Write: %v, clipboard %q", err, f.clipboard)
+	}
+	if err := w.TypeText("বাংলা"); err != nil || f.pasted != "বাংলা" {
+		t.Errorf("TypeText: %v, pasted %q", err, f.pasted)
+	}
+	f.keys = "" // nothing focused
+	if err := w.TypeText("x"); err == nil || !strings.Contains(err.Error(), "focus") {
+		t.Errorf("TypeText with no focus = %v", err)
+	}
+}
+
+func TestWaylandGNOMEWithoutExtension(t *testing.T) {
+	t.Setenv("PATH", t.TempDir())
+	t.Setenv("XDG_CURRENT_DESKTOP", "ubuntu:GNOME")
+	w := &linuxWriter{displayServer: "wayland", shell: &fakeShell{running: false}}
+	err := w.TypeText("x")
+	if err == nil || !strings.Contains(err.Error(), "tomoe setup wayland") {
+		t.Errorf("TypeText without the extension = %v, want the setup hint", err)
 	}
 }

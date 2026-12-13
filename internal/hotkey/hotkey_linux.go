@@ -82,6 +82,8 @@ static int hk_next_key_event(unsigned int *out_keycode, unsigned int *out_mod) {
 	}
 }
 
+static int hk_has_display(void) { return hk_display != NULL; }
+
 static unsigned int hk_keysym_to_keycode(unsigned int keysym) {
 	if (hk_display == NULL) return 0;
 	return XKeysymToKeycode(hk_display, keysym);
@@ -154,6 +156,12 @@ func NewListener(bindingStr string) (Listener, error) {
 		return nil, err
 	}
 
+	// With no X display (a Wayland session without XWayland) the listener
+	// still exists, so the daemon starts and takes its hotkeys from desktop
+	// shortcuts (`tomoe toggle`); only Register fails.
+	if C.hk_has_display() == 0 {
+		return &linuxListener{mod: mod, keysym: keysym, keydown: make(chan struct{}, 1)}, nil
+	}
 	keycode := C.hk_keysym_to_keycode(C.uint(keysym))
 	if keycode == 0 {
 		return nil, fmt.Errorf("could not map key %s to X11 keycode", binding.Key)

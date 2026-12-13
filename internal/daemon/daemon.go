@@ -16,6 +16,7 @@ import (
 	"github.com/sosuke-ai/tomoe-pc/internal/audio"
 	icalendar "github.com/sosuke-ai/tomoe-pc/internal/calendar"
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
+	"github.com/sosuke-ai/tomoe-pc/internal/control"
 	"github.com/sosuke-ai/tomoe-pc/internal/diarize"
 	"github.com/sosuke-ai/tomoe-pc/internal/hotkey"
 	"github.com/sosuke-ai/tomoe-pc/internal/live"
@@ -143,19 +144,38 @@ func (d *Daemon) Run(ctx context.Context) error {
 		d.tray = tray
 		defer d.tray.Close()
 
-		// Register dictation hotkey
-		if err := d.svc.Hotkey.Register(); err != nil {
-			return fmt.Errorf("registering dictation hotkey: %w", err)
+		// Global hotkeys: grabbed with X unless the desktop runs them as
+		// shortcuts that call `tomoe toggle …` (the control socket below),
+		// which is the only way on Wayland.
+		meetingBinding := d.cfg.Hotkey.MeetingBinding
+		if meetingBinding == "" {
+			meetingBinding = "Super+Shift+X"
 		}
-
-		// Register meeting hotkey (optional)
+		if d.grabKey(dictationShortcutID, d.cfg.Hotkey.Binding, "dictation") {
+			if err := d.svc.Hotkey.Register(); err != nil {
+				return fmt.Errorf("registering dictation hotkey: %w", err)
+			}
+		}
 		var meetingCh <-chan struct{}
-		if d.meetingHotkey != nil {
+		if d.meetingHotkey != nil && d.grabKey(meetingShortcutID, meetingBinding, "meeting") {
 			if err := d.meetingHotkey.Register(); err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: could not register meeting hotkey: %v\n", err)
 			} else {
 				meetingCh = d.meetingHotkey.Keydown()
 			}
+		}
+
+		// The control socket: `tomoe toggle dictation|meeting [lang]`.
+		controlCh := make(chan control.Command, 4)
+		if err := control.Serve(ctx, control.SocketPath(), func(c control.Command) error {
+			select {
+			case controlCh <- c:
+				return nil
+			default:
+				return fmt.Errorf("busy: try again")
+			}
+		}); err != nil {
+			fmt.Fprintf(os.Stderr, "Warning: control socket unavailable (tomoe toggle won't work): %v\n", err)
 		}
 
 		// Start meeting auto-detector (optional)
@@ -175,11 +195,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		defer signal.Stop(sigCh)
 
 		bindings := d.cfg.Hotkey.Binding + " for dictation"
-		if meetingCh != nil {
-			meetingBinding := d.cfg.Hotkey.MeetingBinding
-			if meetingBinding == "" {
-				meetingBinding = "Super+Shift+X"
-			}
+		if d.meetingHotkey != nil {
 			bindings += ", " + meetingBinding + " for meeting"
 		}
 		_ = d.svc.Notifier.Send("Tomoe", fmt.Sprintf("Ready — %s", bindings))
@@ -273,6 +289,18 @@ func (d *Daemon) Run(ctx context.Context) error {
 
 			case lang := <-d.tray.meetingCh:
 				toggleMeeting(lang)
+
+			case c := <-controlCh:
+				lang := c.Lang
+				if lang == "" {
+					lang = defaultLang
+				}
+				fmt.Printf("control: toggle %s (%s)\n", c.Target, lang)
+				if c.Target == "meeting" {
+					toggleMeeting(lang)
+				} else {
+					toggleDictation(lang)
+				}
 
 			case evt := <-detectCh:
 				switch evt.Type {
@@ -380,6 +408,23 @@ func (d *Daemon) startStreamingDictation(ctx context.Context, autoStopCh chan st
 		streamer:    streamer,
 		cancel:      cancel,
 	}, nil
+}
+
+// grabKey reports whether the daemon should grab binding with X for
+// shortcut id ("dictation"/"meeting" in what): not when the desktop
+// already runs it as a shortcut, nor where X grabs can't work (Wayland).
+func (d *Daemon) grabKey(id, binding, what string) bool {
+	switch {
+	case desktopOwnsShortcut(id, binding):
+		fmt.Printf("hotkey: %s for %s is a desktop shortcut (runs `tomoe toggle %s`)\n", binding, what, what)
+		return false
+	case cannotGrabKeys():
+		msg := fmt.Sprintf("%s for %s needs a GNOME shortcut on Wayland: run `tomoe setup wayland`", binding, what)
+		fmt.Println("hotkey: " + msg)
+		_ = d.svc.Notifier.Send("Tomoe", msg)
+		return false
+	}
+	return true
 }
 
 func (d *Daemon) stopDictation(ds *streamingDictation) {

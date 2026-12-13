@@ -7,6 +7,7 @@ require (
 	github.com/arran4/golang-ical v0.3.6
 	github.com/atotto/clipboard v0.1.4
 	github.com/gen2brain/malgo v0.11.24
+	github.com/godbus/dbus/v5 v5.1.0
 	github.com/google/uuid v1.6.0
 	github.com/imyousuf/CodeEagle/pkg/jev v0.1.0
 	github.com/k2-fsa/sherpa-onnx-go v1.13.8
@@ -20,7 +21,6 @@ require (
 require (
 	github.com/bep/debounce v1.2.1 // indirect
 	github.com/go-ole/go-ole v1.3.0 // indirect
-	github.com/godbus/dbus/v5 v5.1.0 // indirect
 	github.com/gorilla/websocket v1.5.3 // indirect
 	github.com/inconshreveable/mousetrap v1.1.0 // indirect
 	github.com/jchv/go-winloader v0.0.0-20210711035445-715c2860da7e // indirect

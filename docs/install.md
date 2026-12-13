@@ -130,8 +130,8 @@ Transcription model. It is about three times faster.
 **You need:** Ubuntu 24.04 or newer on x86_64, PipeWire or PulseAudio, and
 about 3 GB of disk space for the speech models. Other distributions with glibc
 2.34 or newer and WebKitGTK 4.1 should also work, with their own package names
-in step 1. X11 is fully supported; Wayland works
-best-effort. Transcription runs on the CPU. An NVIDIA GPU is used if its CUDA
+in step 1. X11 is fully supported. On GNOME Wayland, run `tomoe setup wayland`
+once (see [Wayland](wayland.md)); other Wayland desktops are best-effort. Transcription runs on the CPU. An NVIDIA GPU is used if its CUDA
 libraries are installed; see `make install-gpu` in the [README](../README.md).
 
 ### Install
@@ -145,7 +145,9 @@ libraries are installed; see `make install-gpu` in the [README](../README.md).
 
    - `ffmpeg` saves meeting audio and re-transcribes sessions.
    - `xdotool`, `xprop` (in `x11-utils`) and `xclip` handle pasting on X11;
-     `wl-clipboard` and `wtype` do the same on Wayland.
+     on GNOME Wayland, `tomoe setup wayland` installs a small GNOME Shell
+     extension that does it; `wl-clipboard` and `wtype` cover other Wayland
+     desktops.
    - `notify-send` (in `libnotify-bin`) shows the CLI's notifications.
 
 2. Unpack the tarball somewhere permanent and put the binaries on your PATH.
