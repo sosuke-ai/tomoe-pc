@@ -101,6 +101,12 @@ func (d *Daemon) Run(ctx context.Context) error {
 	}
 	defer RemovePID()
 
+	// kill -USR1 <pid> writes every goroutine's stack to a file without
+	// stopping the daemon (see dumpGoroutinesOnSignal).
+	dumpCtx, dumpStop := context.WithCancel(ctx)
+	defer dumpStop()
+	dumpGoroutinesOnSignal(dumpCtx)
+
 	// Calendar source plug-ins are asked for today now and at each new
 	// day while the daemon runs; stopped only after the saves below are
 	// drained (defers run last-in first-out).
