@@ -1,11 +1,13 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 
 	"github.com/spf13/cobra"
 
 	"github.com/sosuke-ai/tomoe-pc/internal/control"
+	"github.com/sosuke-ai/tomoe-pc/internal/daemon"
 )
 
 var toggleLang string
@@ -23,7 +25,12 @@ var toggleCmd = &cobra.Command{
 		if _, err := control.Parse(c.Verb + " " + c.Target); err != nil {
 			return err
 		}
-		if err := control.Send(control.SocketPath(), c); err != nil {
+		cmd.SilenceUsage = true // from here on, errors aren't usage mistakes
+		err := control.Send(control.SocketPath(), c)
+		if errors.Is(err, control.ErrNotRunning) && daemon.IsRunning() {
+			return fmt.Errorf("the running daemon (PID %d) is older than `tomoe toggle`: restart it", daemon.ReadPID())
+		}
+		if err != nil {
 			return fmt.Errorf("toggle %s: %w", c.Target, err)
 		}
 		return nil
