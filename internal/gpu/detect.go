@@ -48,6 +48,14 @@ func Detect() *Info {
 	return info
 }
 
+// enoughMemory is Usable's check on the GPU's free memory.
+func enoughMemory(freeMB, needMB uint64) (bool, string) {
+	if freeMB < needMB {
+		return false, fmt.Sprintf("only %d MB of its memory is free; transcription needs %d MB", freeMB, needMB)
+	}
+	return true, ""
+}
+
 // String returns a human-readable summary.
 func (i *Info) String() string {
 	if !i.Available {

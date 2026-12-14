@@ -63,7 +63,7 @@ func NewCandidateEngine(kind, dir string, threads int) (Engine, error) {
 		return nil, fmt.Errorf("couldn't load %s model from %s (files found: %d)", kind, dir, len(files))
 	}
 	sigfix.AfterSherpa()
-	return &parakeetEngine{recognizer: rec}, nil
+	return &parakeetEngine{decoder: &sherpaDecoder{rec}}, nil
 }
 
 // listFiles lists the files in dir and one level below.

@@ -113,9 +113,17 @@ After `make install-gpu`, ensure your config has:
 gpu_enabled = true
 ```
 
-Then run `tomoe status` — it should show GPU info and the transcription engine using CUDA EP.
+Then start `tomoe` and check that `nvidia-smi` lists it while it runs. Only
+the default language's model runs on the GPU (Cohere Transcribe for English,
+up to 3.5 GB of GPU memory); the INT8 model still does part of its work on the
+CPU.
 
-If you see `Fallback to cpu!` in the log output, the CUDA libraries are not being found. Check:
+Tomoe uses the CPU instead, and prints why ("Transcription runs on the CPU:
+…"), when the driver doesn't answer, the CUDA libraries can't be loaded, or
+less than 4 GB of GPU memory is free. If the GPU fails later (another program
+fills its memory, the driver is reset), Tomoe redoes that utterance on the CPU
+and stays there until it's restarted. If the CUDA libraries can't be loaded,
+check:
 
 ```bash
 ls ~/.local/share/tomoe/lib/libonnxruntime_providers_cuda.so

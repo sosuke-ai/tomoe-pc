@@ -14,8 +14,8 @@ const sampleRate = 16000
 
 // parakeetEngine implements Engine using sherpa-onnx offline recognition.
 type parakeetEngine struct {
-	recognizer *sherpa.OfflineRecognizer
-	vadConfig  *sherpa.VadModelConfig
+	decoder   decoder
+	vadConfig *sherpa.VadModelConfig
 }
 
 // NewEngine creates a transcription engine with the given config.
@@ -68,8 +68,8 @@ func NewEngine(cfg Config) (Engine, error) {
 	sigfix.AfterSherpa()
 
 	return &parakeetEngine{
-		recognizer: recognizer,
-		vadConfig:  vadModelConfig(cfg.VADPath),
+		decoder:   &sherpaDecoder{recognizer},
+		vadConfig: vadModelConfig(cfg.VADPath),
 	}, nil
 }
 
@@ -148,35 +148,17 @@ func (e *parakeetEngine) TranscribeFile(path string) (*Result, error) {
 
 // Close releases all native resources.
 func (e *parakeetEngine) Close() {
-	if e.recognizer != nil {
-		sherpa.DeleteOfflineRecognizer(e.recognizer)
-		e.recognizer = nil
-	}
+	e.decoder.close()
 }
 
 // transcribeDirect transcribes audio samples without VAD segmentation.
 func (e *parakeetEngine) transcribeDirect(samples []float32, duration float64) (*Result, error) {
-	stream := sherpa.NewOfflineStream(e.recognizer)
-	if stream == nil {
-		return nil, fmt.Errorf("failed to create offline stream")
+	r, err := e.decoder.decode(samples)
+	if err != nil {
+		return nil, err
 	}
-	defer sherpa.DeleteOfflineStream(stream)
-
-	stream.AcceptWaveform(sampleRate, samples)
-	e.recognizer.Decode(stream)
-
-	r := stream.GetResult()
-	if r == nil {
-		return &Result{Duration: duration}, nil
-	}
-
-	return &Result{
-		Text:       strings.TrimSpace(r.Text),
-		Tokens:     r.Tokens,
-		Timestamps: r.Timestamps,
-		Duration:   duration,
-		Language:   r.Lang,
-	}, nil
+	r.Duration = duration
+	return r, nil
 }
 
 // transcribeWithVAD segments audio using Silero VAD, then transcribes each segment.
@@ -209,30 +191,16 @@ func (e *parakeetEngine) transcribeWithVAD(samples []float32, duration float64) 
 			continue
 		}
 
-		stream := sherpa.NewOfflineStream(e.recognizer)
-		if stream == nil {
+		r, err := e.decoder.decode(segment.Samples)
+		if err != nil || r.Text == "" {
 			continue
 		}
-
-		stream.AcceptWaveform(sampleRate, segment.Samples)
-		e.recognizer.Decode(stream)
-
-		r := stream.GetResult()
-		if r == nil {
-			sherpa.DeleteOfflineStream(stream)
-			continue
+		texts = append(texts, r.Text)
+		allTokens = append(allTokens, r.Tokens...)
+		allTimestamps = append(allTimestamps, r.Timestamps...)
+		if lang == "" {
+			lang = r.Language
 		}
-		text := strings.TrimSpace(r.Text)
-		if text != "" {
-			texts = append(texts, text)
-			allTokens = append(allTokens, r.Tokens...)
-			allTimestamps = append(allTimestamps, r.Timestamps...)
-			if lang == "" && r.Lang != "" {
-				lang = r.Lang
-			}
-		}
-
-		sherpa.DeleteOfflineStream(stream)
 	}
 
 	return &Result{

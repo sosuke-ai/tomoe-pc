@@ -131,7 +131,8 @@ Transcription model. It is about three times faster.
 about 3 GB of disk space for the speech models. Other distributions with glibc
 2.34 or newer and WebKitGTK 4.1 should also work, with their own package names
 in step 1. X11 is fully supported. On GNOME Wayland, run `tomoe setup wayland`
-once (see [Wayland](wayland.md)); other Wayland desktops are best-effort. Transcription runs on the CPU. An NVIDIA GPU is used if its CUDA
+once (see [Wayland](wayland.md)); other Wayland desktops are best-effort. Transcription runs on the CPU, or on an
+NVIDIA GPU (up to 3.5 GB of its memory) if `gpu_enabled` is on and the CUDA
 libraries are installed; see `make install-gpu` in the [README](../README.md).
 
 ### Install

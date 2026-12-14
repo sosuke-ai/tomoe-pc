@@ -4,8 +4,13 @@ import (
 	"fmt"
 
 	"github.com/sosuke-ai/tomoe-pc/internal/config"
+	"github.com/sosuke-ai/tomoe-pc/internal/gpu"
 	"github.com/sosuke-ai/tomoe-pc/internal/models"
 )
+
+// gpuMemoryMB is the GPU memory that must be free to transcribe on it:
+// Cohere Transcribe grows to 3.4 GB on 30-second turns, plus headroom.
+const gpuMemoryMB = 4096
 
 // NewEngineSetFromConfig creates an EngineSet based on config and model status.
 // If multilingual is enabled and models are available, returns an EngineSet with
@@ -31,10 +36,17 @@ func NewEngineSetFromConfig(cfg Config, status *models.Status, multiCfg *config.
 		}
 	}
 
+	if cfg.UseGPU {
+		if ok, why := gpu.Usable(gpuMemoryMB); !ok {
+			fmt.Printf("Transcription runs on the CPU: %s\n", why)
+			cfg.UseGPU = false
+		}
+	}
+
 	var parakeet Engine
 	var err error
 	if asr.Kind == models.ASRKindCohere {
-		parakeet, err = NewCohereEngine(status.ASRModelDir(asr), defaultLang, cfg.NumThreads, cfg.VADPath)
+		parakeet, err = NewCohereEngine(status.ASRModelDir(asr), defaultLang, cfg.UseGPU, cfg.NumThreads, cfg.VADPath)
 	} else {
 		parakeet, err = NewEngine(cfg)
 	}
