@@ -48,10 +48,14 @@ func Detect() *Info {
 	return info
 }
 
+// MinFreeMB is the GPU memory that must be free to run models on it:
+// Cohere Transcribe grows to 3.4 GB on 30-second turns, plus headroom.
+const MinFreeMB = 4096
+
 // enoughMemory is Usable's check on the GPU's free memory.
-func enoughMemory(freeMB, needMB uint64) (bool, string) {
-	if freeMB < needMB {
-		return false, fmt.Sprintf("only %d MB of its memory is free; transcription needs %d MB", freeMB, needMB)
+func enoughMemory(freeMB uint64) (bool, string) {
+	if freeMB < MinFreeMB {
+		return false, fmt.Sprintf("only %d MB of its memory is free; Tomoe needs %d MB", freeMB, MinFreeMB)
 	}
 	return true, ""
 }

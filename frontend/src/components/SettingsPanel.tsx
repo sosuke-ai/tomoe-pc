@@ -292,7 +292,7 @@ export default function SettingsPanel() {
               <option value="parakeet-v3">Parakeet v3, 25 languages</option>
             </select>
           </Row>
-          {!mac && <Row label="Use NVIDIA GPU" hint="Needs CUDA libraries (see Tools)">{toggle('Transcription', 'GPUEnabled')}</Row>}
+          {!mac && <Row label="Use NVIDIA GPU" hint="When one is ready (see Tools), else the CPU. Off: always the CPU">{toggle('Transcription', 'GPUEnabled')}</Row>}
           <Row label="Decoding method" hint="Beam search is needed for hotwords">
             <select className="setting-input" value={draft.Transcription.DecodingMethod} onChange={e => set('Transcription', 'DecodingMethod', e.target.value)}>
               <option value="greedy_search">Greedy (fastest)</option>

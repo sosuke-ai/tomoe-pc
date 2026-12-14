@@ -27,15 +27,12 @@ type Result struct {
 
 // EnsureInitialized runs the shared init flow. Safe to call on every
 // startup: config generation only happens once (a config.toml already
-// on disk is loaded as-is, its GPU setting untouched; GPU detection
-// still runs, for Result.GPU), and Manager.Download
-// itself skips any model already present, so a fully-initialized system
-// just re-verifies and returns quickly. onProgress (may be nil) is
-// forwarded to Manager.Download for whichever models still need
-// fetching.
+// on disk is loaded as-is), and Manager.Download itself skips any model
+// already present, so a fully-initialized system just re-verifies and
+// returns quickly. onProgress (may be nil) is forwarded to
+// Manager.Download for whichever models still need fetching.
 func EnsureInitialized(onProgress models.ProgressFunc) (*Result, error) {
 	var cfg *config.Config
-	var gpuInfo *gpu.Info
 
 	if config.Exists() {
 		// A config.toml that fails to load is an error, not a cue to
@@ -50,15 +47,10 @@ func EnsureInitialized(onProgress models.ProgressFunc) (*Result, error) {
 		// A failed ${VAR}/$(command) only turns off what uses that value.
 		cfg.LogUnresolved(os.Stdout)
 	} else {
-		gpuInfo = gpu.Detect()
 		cfg = config.DefaultConfig()
-		cfg.Transcription.GPUEnabled = gpuInfo.Available && gpuInfo.Sufficient
 		if err := config.Save(cfg, config.Path()); err != nil {
 			return nil, fmt.Errorf("saving config: %w", err)
 		}
-	}
-	if gpuInfo == nil {
-		gpuInfo = gpu.Detect()
 	}
 
 	mgr := models.NewManager(cfg.Transcription.ModelPath).WithLiveModel(cfg.Transcription.LiveModel)
@@ -87,5 +79,5 @@ func EnsureInitialized(onProgress models.ProgressFunc) (*Result, error) {
 		}
 	}
 
-	return &Result{Config: cfg, GPU: gpuInfo, ModelStatus: mgr.Check()}, nil
+	return &Result{Config: cfg, GPU: gpu.Detect(), ModelStatus: mgr.Check()}, nil
 }

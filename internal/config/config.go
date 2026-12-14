@@ -44,6 +44,9 @@ type AudioConfig struct {
 
 // TranscriptionConfig holds transcription engine settings.
 type TranscriptionConfig struct {
+	// GPUEnabled lets models run on an NVIDIA GPU. Whether there is one
+	// that works is checked at every load (gpu.Usable), and the CPU is
+	// used otherwise; false always uses the CPU.
 	GPUEnabled     bool    `toml:"gpu_enabled"`
 	ModelPath      string  `toml:"model_path"`
 	HotwordsFile   string  `toml:"hotwords_file"`
@@ -504,7 +507,7 @@ func DefaultConfig() *Config {
 			Device: "default",
 		},
 		Transcription: TranscriptionConfig{
-			GPUEnabled:     false,
+			GPUEnabled:     true,
 			ModelPath:      ModelDir(),
 			DecodingMethod: "greedy_search",
 			HotwordsScore:  1.5,

@@ -58,11 +58,11 @@ const (
 	cudnn = "libcudnn.so.9"
 )
 
-// Usable reports whether ONNX Runtime can run a model on the GPU with
-// needMB of its memory free, and if not, why. Ask before every load with
+// Usable reports whether ONNX Runtime can run models on the GPU now, with
+// MinFreeMB of its memory free, and if not, why. Ask before every load with
 // the CUDA provider: without a working GPU, ONNX Runtime doesn't fall
 // back to the CPU but aborts the process.
-func Usable(needMB uint64) (bool, string) {
+func Usable() (bool, string) {
 	// The CUDA context is current on the calling thread while it exists.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -79,7 +79,7 @@ func Usable(needMB uint64) (bool, string) {
 	if why := missingLibrary(os.Getenv("LD_LIBRARY_PATH")); why != "" {
 		return false, why
 	}
-	return enoughMemory(uint64(free), needMB)
+	return enoughMemory(uint64(free))
 }
 
 // missingLibrary says which library ONNX Runtime's CUDA provider lacks, or

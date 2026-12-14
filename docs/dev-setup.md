@@ -96,7 +96,7 @@ This will:
 1. **Install CUDA 12.8 toolkit + cuDNN 9** via the NVIDIA apt repository (requires `sudo`)
 2. **Download sherpa-onnx GPU provider libraries** (~235MB download) to `~/.local/share/tomoe/lib/`
 
-The GPU provider `.so` files are loaded at runtime by ONNX Runtime when `gpu_enabled = true` in `~/.config/tomoe/config.toml`. The tomoe binary prepends `~/.local/share/tomoe/lib/` to `LD_LIBRARY_PATH` automatically.
+The GPU provider `.so` files are loaded at runtime by ONNX Runtime. The tomoe binary prepends `~/.local/share/tomoe/lib/` to `LD_LIBRARY_PATH` automatically.
 
 ### Prerequisites
 
@@ -106,14 +106,13 @@ The GPU provider `.so` files are loaded at runtime by ONNX Runtime when `gpu_ena
 
 ### Verify GPU is working
 
-After `make install-gpu`, ensure your config has:
+Nothing needs configuring: Tomoe looks for a usable GPU every time it loads
+its models. `gpu_enabled = false` under `[transcription]` in
+`~/.config/tomoe/config.toml` keeps it on the CPU; configs written before
+December 2026 may say so because no GPU was ready at first setup.
 
-```toml
-[transcription]
-gpu_enabled = true
-```
-
-Then start `tomoe` and check that `nvidia-smi` lists it while it runs. Only
+`tomoe status` shows the choice ("Runs on: GPU", or the CPU and why), and
+`nvidia-smi` lists `tomoe` while it runs. Only
 the default language's model runs on the GPU (Cohere Transcribe for English,
 up to 3.5 GB of GPU memory); the INT8 model still does part of its work on the
 CPU.

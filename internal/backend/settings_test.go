@@ -27,7 +27,7 @@ func TestPlanApply(t *testing.T) {
 			func(p applyPlan) bool { return p.retune && !p.reloadEngines && !p.rebindHotkeys }},
 		{"two-pass reloads engines", func(c *config.Config) { c.Transcription.TwoPass = true },
 			func(p applyPlan) bool { return p.reloadEngines && !p.rebuildTray }},
-		{"GPU reloads engines", func(c *config.Config) { c.Transcription.GPUEnabled = true },
+		{"GPU reloads engines", func(c *config.Config) { c.Transcription.GPUEnabled = false },
 			func(p applyPlan) bool { return p.reloadEngines }},
 		{"languages reload engines and rebuild tray", func(c *config.Config) {
 			c.Multilingual.Enabled = true

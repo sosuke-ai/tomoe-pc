@@ -111,7 +111,7 @@ meeting_binding = 'Super+Shift+X'
 device = 'default'
 
 [transcription]
-gpu_enabled = true
+gpu_enabled = true                 # use an NVIDIA GPU if one is ready, else the CPU; false = always the CPU
 model_path = '~/.local/share/tomoe/models'
 decoding_method = 'greedy_search'  # or 'modified_beam_search' for hotwords
 hotwords_file = ''                 # path to hotwords.txt (one word/phrase per line)

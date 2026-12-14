@@ -12,6 +12,7 @@ import (
 
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 
+	"github.com/sosuke-ai/tomoe-pc/internal/gpu"
 	"github.com/sosuke-ai/tomoe-pc/internal/sigfix"
 	"github.com/sosuke-ai/tomoe-pc/internal/speaker"
 
@@ -27,7 +28,7 @@ type DiarizeConfig struct {
 	NumSpeakers           int     // 0 = auto-detect
 	Threshold             float32 // clustering threshold (used when NumSpeakers=0)
 	MergeThreshold        float64 // cosine similarity threshold for post-merge (0 = disabled)
-	UseGPU                bool    // use CUDA execution provider if available
+	UseGPU                bool    // use the GPU if it is usable (see gpu.Usable)
 	NumThreads            int     // CPU threads per model (0 = 4)
 	// MinDurationOn and MinDurationOff are the shortest speech turn and
 	// the shortest pause diarization keeps, in seconds (0 = 0.3 and 0.5).
@@ -56,8 +57,10 @@ func Diarize(samples []float32, cfg DiarizeConfig) ([]DiarizeSegment, map[int]st
 		numThreads = cfg.NumThreads
 	}
 	if cfg.UseGPU {
-		provider = "cuda"
-		numThreads = 1
+		if ok, _ := gpu.Usable(); ok {
+			provider = "cuda"
+			numThreads = 1
+		}
 	}
 
 	sdConfig := sherpa.OfflineSpeakerDiarizationConfig{}

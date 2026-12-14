@@ -298,7 +298,7 @@ var statusCmd = &cobra.Command{
 			fmt.Printf("Config: %s\n", cfgPath)
 			fmt.Printf("  Hotkey:      %s\n", shown.Hotkey.Binding)
 			fmt.Printf("  Audio:       %s\n", shown.Audio.Device)
-			fmt.Printf("  GPU enabled: %v\n", shown.Transcription.GPUEnabled)
+			fmt.Printf("  Runs on:     %s\n", runsOn(shown.Transcription.GPUEnabled))
 			fmt.Printf("  Model path:  %s\n", shown.Transcription.ModelPath)
 			fmt.Printf("  Clipboard:   %v\n", shown.Output.Clipboard)
 			fmt.Printf("  Auto-paste:  %v\n", shown.Output.AutoPaste)
@@ -481,8 +481,7 @@ var transcribeCmd = &cobra.Command{
 			return fmt.Errorf("models not downloaded (run 'tomoe init' or 'tomoe model download')")
 		}
 
-		gpuInfo := gpu.Detect()
-		useGPU := gpuInfo.Available && gpuInfo.Sufficient
+		useGPU := cfg.Transcription.GPUEnabled
 
 		// Create transcription engines (multilingual if configured)
 		engines, err := transcribe.NewEngineSetFromConfig(transcribe.Config{
@@ -531,6 +530,17 @@ var transcribeCmd = &cobra.Command{
 
 		return nil
 	},
+}
+
+// runsOn says what models loaded now would run on, and why not the GPU.
+func runsOn(gpuEnabled bool) string {
+	if !gpuEnabled {
+		return "CPU (gpu_enabled is false)"
+	}
+	if ok, why := gpu.Usable(); !ok {
+		return "CPU: " + why
+	}
+	return "GPU"
 }
 
 // transcribeWithSpeakers runs diarization then transcribes each speaker segment.
@@ -660,11 +670,8 @@ var sessionRetranscribeCmd = &cobra.Command{
 		}
 
 		verbose, _ := cmd.Flags().GetBool("verbose")
-		gpuInfo := gpu.Detect()
-		useGPU := gpuInfo.Available && gpuInfo.Sufficient
-
 		if verbose {
-			fmt.Println(gpuInfo)
+			fmt.Println(gpu.Detect())
 		}
 
 		store := session.NewStore(config.SessionDir())
@@ -705,7 +712,7 @@ var sessionRetranscribeCmd = &cobra.Command{
 			EmbeddingModelPath:    smPath,
 			Threshold:             float32(sm.DiarizeThreshold),
 			MergeThreshold:        sm.DiarizeMerge,
-			UseGPU:                useGPU,
+			UseGPU:                cfg.Transcription.GPUEnabled,
 			Verbose:               verbose,
 		})
 		if err != nil {

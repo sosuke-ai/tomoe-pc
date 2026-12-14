@@ -21,8 +21,8 @@ func TestDefaultConfig(t *testing.T) {
 	if cfg.Audio.Device != "default" {
 		t.Errorf("Audio.Device = %q, want %q", cfg.Audio.Device, "default")
 	}
-	if cfg.Transcription.GPUEnabled {
-		t.Error("Transcription.GPUEnabled = true, want false (default)")
+	if !cfg.Transcription.GPUEnabled {
+		t.Error("Transcription.GPUEnabled = false, want true (a usable GPU is detected at load)")
 	}
 	if cfg.Transcription.ModelPath == "" {
 		t.Error("Transcription.ModelPath is empty")
