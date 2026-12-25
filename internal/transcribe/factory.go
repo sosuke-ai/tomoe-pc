@@ -44,7 +44,7 @@ func NewEngineSetFromConfig(cfg Config, status *models.Status, multiCfg *config.
 	var parakeet Engine
 	var err error
 	if asr.Kind == models.ASRKindCohere {
-		parakeet, err = NewCohereEngine(status.ASRModelDir(asr), defaultLang, cfg.UseGPU, cfg.NumThreads, cfg.VADPath)
+		parakeet, err = NewCohereEngine(status.ASRModelDir(asr), defaultLang, cfg.UseGPU, cfg.NumThreads, cfg.VADPath, cfg.GPUIdle)
 	} else {
 		parakeet, err = NewEngine(cfg)
 	}

@@ -1,5 +1,7 @@
 package transcribe
 
+import "time"
+
 // Result holds the transcription output.
 type Result struct {
 	Text       string
@@ -44,4 +46,8 @@ type Config struct {
 	// picks for the default language, if downloaded, in place of the
 	// paths above.
 	Model string
+	// GPUIdle is how long a model on the GPU may go unused, with no
+	// recording holding it (see Hold), before it's released; it loads
+	// again when needed. 0 keeps it loaded.
+	GPUIdle time.Duration
 }

@@ -47,12 +47,17 @@ type TranscriptionConfig struct {
 	// GPUEnabled lets models run on an NVIDIA GPU. Whether there is one
 	// that works is checked at every load (gpu.Usable), and the CPU is
 	// used otherwise; false always uses the CPU.
-	GPUEnabled     bool    `toml:"gpu_enabled"`
-	ModelPath      string  `toml:"model_path"`
-	HotwordsFile   string  `toml:"hotwords_file"`
-	HotwordsScore  float32 `toml:"hotwords_score"`
-	DecodingMethod string  `toml:"decoding_method"` // "greedy_search" or "modified_beam_search"
-	MaxActivePaths int     `toml:"max_active_paths"`
+	GPUEnabled bool `toml:"gpu_enabled"`
+	// GPUUnloadMinutes is how long the transcription model may sit on the
+	// GPU unused, with nothing recording, before it's released to give the
+	// memory back; it loads again (a few seconds) when dictation or a
+	// meeting starts. 0 keeps it loaded.
+	GPUUnloadMinutes int     `toml:"gpu_unload_minutes"`
+	ModelPath        string  `toml:"model_path"`
+	HotwordsFile     string  `toml:"hotwords_file"`
+	HotwordsScore    float32 `toml:"hotwords_score"`
+	DecodingMethod   string  `toml:"decoding_method"` // "greedy_search" or "modified_beam_search"
+	MaxActivePaths   int     `toml:"max_active_paths"`
 	// TwoPass enables two-pass live transcription for English meetings
 	// when the English streaming model is downloaded: streaming text as
 	// it's spoken, refined by Parakeet once each utterance ends. false
@@ -507,11 +512,12 @@ func DefaultConfig() *Config {
 			Device: "default",
 		},
 		Transcription: TranscriptionConfig{
-			GPUEnabled:     true,
-			ModelPath:      ModelDir(),
-			DecodingMethod: "greedy_search",
-			HotwordsScore:  1.5,
-			MaxActivePaths: 4,
+			GPUEnabled:       true,
+			GPUUnloadMinutes: 10,
+			ModelPath:        ModelDir(),
+			DecodingMethod:   "greedy_search",
+			HotwordsScore:    1.5,
+			MaxActivePaths:   4,
 			// Off, as on main: two-pass is opt-in until it has been
 			// tuned on real recordings (see `tomoe session replay`).
 			TwoPass:   false,

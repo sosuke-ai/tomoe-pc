@@ -3,6 +3,7 @@ package transcribe
 import (
 	"fmt"
 	"path/filepath"
+	"time"
 
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
 
@@ -18,10 +19,12 @@ const cohereThreads = 2
 // NewCohereEngine loads Cohere Transcribe (encoder.int8.onnx,
 // decoder.int8.onnx and tokens.txt in dir) for lang, on the GPU if useGPU
 // (check gpu.Usable first), moving to the CPU if the GPU stops working.
-// threads is the CPU threads (0 = cohereThreads). It returns no token
+// On the GPU it runs on one OS thread and is released after idle unused
+// (0: kept loaded; see gpuThread). threads is the CPU threads (0 =
+// cohereThreads). It returns no token
 // timestamps; the live pipeline estimates word timings from the text (see
 // session.SpreadWords). It takes no hotwords.
-func NewCohereEngine(dir, lang string, useGPU bool, threads int, vadPath string) (Engine, error) {
+func NewCohereEngine(dir, lang string, useGPU bool, threads int, vadPath string, idle time.Duration) (Engine, error) {
 	if threads <= 0 {
 		threads = cohereThreads
 	}
@@ -32,9 +35,9 @@ func NewCohereEngine(dir, lang string, useGPU bool, threads int, vadPath string)
 	var dec decoder
 	var err error
 	if useGPU {
-		if dec, err = loadCohere(dir, lang, "cuda", threads); err == nil {
-			dec = &gpuDecoder{gpu: dec, loadCPU: loadCPU}
-		}
+		dec, err = newGPUThread(func() (decoder, error) {
+			return loadOnGPU(func() (decoder, error) { return loadCohere(dir, lang, "cuda", threads) }, loadCPU)
+		}, idle)
 	} else {
 		dec, err = loadCPU()
 	}

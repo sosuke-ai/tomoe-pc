@@ -348,6 +348,7 @@ func buildEngines(cfg *config.Config, status *models.Status) engineBundle {
 			HotwordsFile:   cfg.Transcription.HotwordsFile,
 			HotwordsScore:  cfg.Transcription.HotwordsScore,
 			Model:          cfg.Transcription.Model,
+			GPUIdle:        time.Duration(cfg.Transcription.GPUUnloadMinutes) * time.Minute,
 		}, status, &cfg.Multilingual)
 		if err == nil {
 			b.engines = built

@@ -111,6 +111,7 @@ func runStart(cmd *cobra.Command, args []string) error {
 		HotwordsFile:   cfg.Transcription.HotwordsFile,
 		HotwordsScore:  cfg.Transcription.HotwordsScore,
 		Model:          cfg.Transcription.Model,
+		GPUIdle:        time.Duration(cfg.Transcription.GPUUnloadMinutes) * time.Minute,
 	}, status, &cfg.Multilingual)
 	if err != nil {
 		return fmt.Errorf("creating transcription engine: %w", err)

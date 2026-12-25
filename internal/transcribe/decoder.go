@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
+
+	"github.com/sosuke-ai/tomoe-pc/internal/gpu"
 )
 
 // decoder turns one utterance into text. The Result has no Duration.
@@ -58,7 +60,8 @@ const shortClip = 5 * sampleRate
 // took the GPU's memory, the driver was reset) as empty text, the same as
 // an utterance with no words in it, so an empty result is checked: a
 // short one by decoding a clip that worked before, any other on the CPU.
-// Like the recognizer, it's not safe for concurrent use.
+// Like the recognizer, it's not safe for concurrent use; gpuThread
+// serializes it.
 type gpuDecoder struct {
 	gpu     decoder
 	loadCPU func() (decoder, error)
@@ -94,7 +97,7 @@ func (d *gpuDecoder) decode(samples []float32) (*Result, error) {
 		cpu.close() // no words in it; the GPU was right
 		return res, nil
 	}
-	fmt.Println("Transcription: the GPU stopped working (out of memory, or the driver was reset); using the CPU until Tomoe restarts")
+	fmt.Println("Transcription: the GPU stopped working (out of memory, or the driver was reset); using the CPU until the model is next loaded")
 	// The GPU recognizer is left alone: releasing one whose driver state is
 	// gone can abort the process.
 	d.gpu, d.cpu, d.good = nil, cpu, nil
@@ -108,6 +111,21 @@ func (d *gpuDecoder) close() {
 	if d.cpu != nil {
 		d.cpu.close()
 	}
+}
+
+// loadOnGPU loads a gpuDecoder with loadGPU if the GPU is usable now,
+// else loadCPU's decoder: ONNX Runtime aborts the process if CUDA can't
+// start, and the GPU may have gone (or filled up) since Tomoe started.
+func loadOnGPU(loadGPU, loadCPU func() (decoder, error)) (decoder, error) {
+	if ok, why := gpu.Usable(); !ok {
+		fmt.Printf("Transcription runs on the CPU: %s\n", why)
+		return loadCPU()
+	}
+	g, err := loadGPU()
+	if err != nil {
+		return nil, err
+	}
+	return &gpuDecoder{gpu: g, loadCPU: loadCPU}, nil
 }
 
 func hasText(r *Result, err error) bool { return err == nil && r != nil && r.Text != "" }

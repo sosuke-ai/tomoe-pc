@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -696,5 +697,40 @@ func TestSignalHintNeeded_NonBlockingWhenBufferFull(t *testing.T) {
 	case <-done:
 	case <-time.After(time.Second):
 		t.Fatal("signalHintNeeded() blocked with a full buffer, want a non-blocking drop")
+	}
+}
+
+// holdEngine counts holds (see transcribe.Hold).
+type holdEngine struct {
+	mockEngine
+	holds atomic.Int32
+}
+
+func (h *holdEngine) Hold() func() {
+	h.holds.Add(1)
+	return func() { h.holds.Add(-1) }
+}
+
+func TestCoordinatorHoldsEngineWhileRecording(t *testing.T) {
+	eng := &holdEngine{}
+	c := New(Config{MicCapturer: audio.NewStreamCapturer(&mockCapturer{}, audio.DefaultWindowSize, 10), Engine: eng})
+	if err := c.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := eng.holds.Load(); got != 1 {
+		t.Fatalf("holds while recording = %d, want 1", got)
+	}
+	c.Stop()
+	if got := eng.holds.Load(); got != 0 {
+		t.Errorf("holds after Stop = %d, want 0", got)
+	}
+
+	// A failed start doesn't keep the model loaded.
+	failed := New(Config{MicCapturer: audio.NewStreamCapturer(&mockCapturer{startErr: fmt.Errorf("mic broke")}, audio.DefaultWindowSize, 10), Engine: eng})
+	if err := failed.Start(context.Background()); err == nil {
+		t.Fatal("Start should fail")
+	}
+	if got := eng.holds.Load(); got != 0 {
+		t.Errorf("holds after failed Start = %d, want 0", got)
 	}
 }

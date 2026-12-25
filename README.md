@@ -112,6 +112,7 @@ device = 'default'
 
 [transcription]
 gpu_enabled = true                 # use an NVIDIA GPU if one is ready, else the CPU; false = always the CPU
+gpu_unload_minutes = 10            # give the GPU memory back after this long unused; 0 = keep the model loaded
 model_path = '~/.local/share/tomoe/models'
 decoding_method = 'greedy_search'  # or 'modified_beam_search' for hotwords
 hotwords_file = ''                 # path to hotwords.txt (one word/phrase per line)

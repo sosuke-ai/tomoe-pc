@@ -20,15 +20,9 @@ type parakeetEngine struct {
 
 // NewEngine creates a transcription engine with the given config.
 func NewEngine(cfg Config) (Engine, error) {
-	provider := "cpu"
 	numThreads := cfg.NumThreads
 	if numThreads <= 0 {
 		numThreads = 4
-	}
-
-	if cfg.UseGPU {
-		provider = "cuda"
-		numThreads = 1
 	}
 
 	decodingMethod := "greedy_search"
@@ -49,7 +43,7 @@ func NewEngine(cfg Config) (Engine, error) {
 			},
 			Tokens:     cfg.TokensPath,
 			NumThreads: numThreads,
-			Provider:   provider,
+			Provider:   "cpu", // set per load below
 			ModelType:  "nemo_transducer",
 		},
 		DecodingMethod: decodingMethod,
@@ -58,19 +52,33 @@ func NewEngine(cfg Config) (Engine, error) {
 		HotwordsScore:  cfg.HotwordsScore,
 	}
 
-	recognizer := sherpa.NewOfflineRecognizer(recognizerConfig)
-	if recognizer == nil {
-		return nil, fmt.Errorf("failed to create offline recognizer (check model paths and provider)")
+	load := func(provider string, threads int) (decoder, error) {
+		c := *recognizerConfig
+		c.ModelConfig.Provider, c.ModelConfig.NumThreads = provider, threads
+		recognizer := sherpa.NewOfflineRecognizer(&c)
+		if recognizer == nil {
+			return nil, fmt.Errorf("failed to create offline recognizer (check model paths and provider)")
+		}
+		// ONNX Runtime installs a SIGSEGV handler without SA_ONSTACK, which
+		// conflicts with Go's signal handling. Fix it after initialization.
+		sigfix.AfterSherpa()
+		return &sherpaDecoder{recognizer}, nil
 	}
 
-	// ONNX Runtime installs a SIGSEGV handler without SA_ONSTACK, which
-	// conflicts with Go's signal handling. Fix it after initialization.
-	sigfix.AfterSherpa()
-
-	return &parakeetEngine{
-		decoder:   &sherpaDecoder{recognizer},
-		vadConfig: vadModelConfig(cfg.VADPath),
-	}, nil
+	var dec decoder
+	var err error
+	if cfg.UseGPU {
+		dec, err = newGPUThread(func() (decoder, error) {
+			return loadOnGPU(func() (decoder, error) { return load("cuda", 1) },
+				func() (decoder, error) { return load("cpu", numThreads) })
+		}, cfg.GPUIdle)
+	} else {
+		dec, err = load("cpu", numThreads)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return &parakeetEngine{decoder: dec, vadConfig: vadModelConfig(cfg.VADPath)}, nil
 }
 
 // vadModelConfig is the speech detector TranscribeSamples segments with,
@@ -144,6 +152,15 @@ func (e *parakeetEngine) TranscribeFile(path string) (*Result, error) {
 	}
 
 	return e.TranscribeSamples(wave.Samples)
+}
+
+// Hold keeps the model loaded until release is called (see the package's
+// Hold).
+func (e *parakeetEngine) Hold() (release func()) {
+	if h, ok := e.decoder.(interface{ Hold() func() }); ok {
+		return h.Hold()
+	}
+	return func() {}
 }
 
 // Close releases all native resources.

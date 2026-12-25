@@ -180,6 +180,7 @@ type Stats struct {
 
 // Coordinator manages one or two live transcription pipelines (mic + monitor).
 type Coordinator struct {
+	release func() // lets the engine release its model once idle (transcribe.Hold)
 	// pass2 is the last minute of pass 2, for the log (see logPass2).
 	pass2Mu    sync.Mutex
 	pass2      pass2Stats
@@ -255,7 +256,16 @@ func New(cfg Config) *Coordinator {
 }
 
 // Start begins processing audio from all configured sources.
-func (c *Coordinator) Start(ctx context.Context) error {
+func (c *Coordinator) Start(ctx context.Context) (err error) {
+	// Keep a GPU model loaded while recording (and start loading it now
+	// if it was released while idle); Stop lets it go.
+	c.release = transcribe.Hold(c.cfg.Engine)
+	defer func() {
+		if err != nil {
+			c.release()
+			c.release = nil
+		}
+	}()
 	ctx, c.cancel = context.WithCancel(ctx)
 	c.startTime = c.now()
 
@@ -381,6 +391,10 @@ func (c *Coordinator) Stop() {
 	}
 	if c.cfg.MonitorCapturer != nil {
 		c.cfg.MonitorCapturer.Close()
+	}
+	if c.release != nil {
+		c.release()
+		c.release = nil
 	}
 }
 

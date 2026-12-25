@@ -114,14 +114,21 @@ December 2026 may say so because no GPU was ready at first setup.
 `tomoe status` shows the choice ("Runs on: GPU", or the CPU and why), and
 `nvidia-smi` lists `tomoe` while it runs. Only
 the default language's model runs on the GPU (Cohere Transcribe for English,
-up to 3.5 GB of GPU memory); the INT8 model still does part of its work on the
-CPU.
+about 2.9 GB of GPU memory, flat however long Tomoe runs); the INT8 model still
+does part of its work on the CPU. All of its GPU work runs on one OS thread:
+ONNX Runtime keeps GPU memory for every thread that runs a model, and before
+this a daemon left running for ten days grew to 13.5 GB.
+
+When nothing has used the model for `gpu_unload_minutes` (default 10) and
+nothing is recording, Tomoe releases it, keeping about 280 MB (the CUDA
+context, freed only when Tomoe exits). It loads again, in a few seconds, as soon
+as dictation or a meeting starts. `gpu_unload_minutes = 0` keeps it loaded.
 
 Tomoe uses the CPU instead, and prints why ("Transcription runs on the CPU:
 …"), when the driver doesn't answer, the CUDA libraries can't be loaded, or
 less than 4 GB of GPU memory is free. If the GPU fails later (another program
 fills its memory, the driver is reset), Tomoe redoes that utterance on the CPU
-and stays there until it's restarted. If the CUDA libraries can't be loaded,
+and stays there until the model is next loaded. If the CUDA libraries can't be loaded,
 check:
 
 ```bash
