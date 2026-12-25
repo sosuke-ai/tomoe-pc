@@ -12,6 +12,11 @@ on:
         type: string
         required: false
         default: ""
+      test:
+        description: "Also run vet and the unit tests on macOS, after the zip is uploaded (ci.yml)"
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -86,6 +91,9 @@ jobs:
   # 0s with "The configuration 'macos-14-arm64-us-default' is not supported".
   package-macos:
     runs-on: macos-15
+    outputs:
+      # success once the zip is uploaded, whatever the tests after it do.
+      zip: ${{ steps.upload.outcome }}
     env:
       MACOSX_DEPLOYMENT_TARGET: "14.0"
       TOMOE_VERSION: ${{ inputs.version }}
@@ -137,6 +145,7 @@ jobs:
         run: scripts/ci/smoke-macos-bundle.sh dist/Tomoe-macos-arm64.zip cli
 
       - name: Upload Tomoe.app zip
+        id: upload
         uses: actions/upload-artifact@v4
         with:
           name: Tomoe-macos-arm64
@@ -144,10 +153,28 @@ jobs:
           if-no-files-found: error
           compression-level: 0
 
+      # The macOS unit tests run here rather than in a job of their own:
+      # GitHub is short of macOS arm64 runners, and since December 2026 a
+      # job may get none and be cancelled after 15 minutes ("The job was not
+      # acquired by Runner of type hosted even after multiple attempts";
+      # actions/runner-images#15291). One runner fewer per CI run is one
+      # chance fewer. They run after the upload, so a test failure never
+      # hides the build, and even if the build failed.
+      - name: Vet
+        if: ${{ inputs.test && !cancelled() }}
+        run: make vet
+
+      - name: Test
+        if: ${{ inputs.test && !cancelled() }}
+        run: make test
+
   # Runs the uploaded zip itself on a fresh runner: the GUI starts and stays
   # up, and the CLI transcribes speech from `say` with the bundled ffmpeg.
   e2e-macos:
     needs: package-macos
+    # Runs whenever the zip was uploaded, even if package-macos's tests
+    # failed after it.
+    if: ${{ !cancelled() && needs.package-macos.outputs.zip == 'success' }}
     runs-on: macos-15
     steps:
       - name: Checkout

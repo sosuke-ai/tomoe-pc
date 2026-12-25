@@ -61,11 +61,14 @@ jobs:
 
   # The distributable builds (Linux tarball, Tomoe.app zip), shared with
   # release.yml; independent of the test jobs so a test failure never hides
-  # whether the build itself works.
+  # whether the build itself works (the macOS tests run in package-macos
+  # after its zip is uploaded).
   package:
     uses: ./.github/workflows/build.yml
     with:
       version: ${{ inputs.version || '' }}
+      # Vet and test on macOS too, in package-macos (see build.yml).
+      test: true
 
   # The transcript plug-ins, built and smoke-tested on every run so the
   # release's plug-in build is never first tried at release time.
@@ -73,32 +76,6 @@ jobs:
     uses: ./.github/workflows/plugins.yml
     with:
       version: ${{ inputs.version || '' }}
-
-  # macos-15 is Apple silicon (arm64); see build.yml for why not macos-14.
-  test-macos:
-    runs-on: macos-15
-    env:
-      MACOSX_DEPLOYMENT_TARGET: "14.0"
-    steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Setup Go
-        uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
-
-      - name: Setup Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: "20"
-
-      - name: Vet
-        run: make vet
-
-      - name: Test
-        if: success() || failure()
-        run: make test
 
   lint:
     runs-on: ubuntu-24.04
