@@ -4,7 +4,6 @@ import (
 	"errors"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 )
@@ -21,7 +20,7 @@ type threadDecoder struct {
 
 func (d *threadDecoder) note() {
 	d.mu.Lock()
-	d.threads[syscall.Gettid()] = true
+	d.threads[osThreadID()] = true
 	d.mu.Unlock()
 }
 
@@ -47,7 +46,7 @@ type loads struct {
 func (l *loads) load() (decoder, error) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.tids[syscall.Gettid()] = true
+	l.tids[osThreadID()] = true
 	d := &threadDecoder{threads: map[int]bool{}}
 	l.decs = append(l.decs, d)
 	return d, nil
@@ -96,7 +95,7 @@ func TestGPUThreadOneThreadNoOverlap(t *testing.T) {
 	for tid := range l.tids {
 		all[tid] = true
 	}
-	if len(all) != 1 {
+	if osThreadID() != 0 && len(all) != 1 {
 		t.Errorf("load, decodes and close ran on %d OS threads, want 1", len(all))
 	}
 	if !d.closed.Load() {
