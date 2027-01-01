@@ -1,0 +1,97 @@
+name: Dev release
+
+# A rolling public pre-release, "dev": rebuilt from every push to main
+# whose tests pass, so Tomoe can be installed before there are versioned
+# releases. Downloadable without signing in to GitHub:
+#   https://github.com/sosuke-ai/tomoe-pc/releases/download/dev/tomoe-linux-x86_64.tar.gz
+#   https://github.com/sosuke-ai/tomoe-pc/releases/download/dev/SHA256SUMS
+# Linux only, so macOS runner shortages never hold it up. The dev tag is
+# moved to each new build's commit; v* tags (release.yml) are unaffected.
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-release
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            build-essential pkg-config \
+            libx11-dev libxtst-dev libxkbcommon-dev \
+            libasound-dev portaudio19-dev libportaudio2 libpulse-dev \
+            libwebkit2gtk-4.1-dev libappindicator3-dev libgtk-3-dev
+
+      - name: Vet
+        run: make vet
+
+      - name: Test
+        run: make test
+
+  package:
+    uses: ./.github/workflows/build.yml
+    with:
+      macos: false
+
+  publish:
+    needs: [test, package]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download the tarball
+        uses: actions/download-artifact@v4
+        with:
+          name: tomoe-linux-x86_64
+          path: release
+
+      - name: Write SHA256SUMS
+        working-directory: release
+        run: |
+          sha256sum tomoe-linux-x86_64.tar.gz > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Update the dev pre-release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        working-directory: release
+        run: |
+          set -euo pipefail
+          repo=$GITHUB_REPOSITORY
+          notes="Rolling development build of main at ${GITHUB_SHA::7}, built $(date -u +%Y-%m-%dT%H:%MZ). Linux x86_64 only. Not a versioned release: it is replaced by every push to main. Check the download with: sha256sum -c SHA256SUMS --ignore-missing"
+          # Point the tag at this commit (if it exists yet), then replace
+          # the files or create the release.
+          gh api -X PATCH "repos/$repo/git/refs/tags/dev" -f sha="$GITHUB_SHA" -F force=true >/dev/null 2>&1 || true
+          if gh release view dev --repo "$repo" >/dev/null 2>&1; then
+            gh release upload dev --repo "$repo" --clobber tomoe-linux-x86_64.tar.gz SHA256SUMS
+            gh release edit dev --repo "$repo" --prerelease --title "Tomoe dev (rolling)" --notes "$notes"
+          else
+            gh release create dev --repo "$repo" --target "$GITHUB_SHA" --prerelease \
+              --title "Tomoe dev (rolling)" --notes "$notes" \
+              tomoe-linux-x86_64.tar.gz SHA256SUMS
+          fi
+          gh release view dev --repo "$repo" --json tagName,isPrerelease,assets \
+            -q '{tag: .tagName, prerelease: .isPrerelease, assets: [.assets[].name]}'

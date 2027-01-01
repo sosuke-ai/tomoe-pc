@@ -17,6 +17,11 @@ on:
         type: boolean
         required: false
         default: false
+      macos:
+        description: "Build Tomoe.app too; false builds only the Linux tarball (dev-release.yml)"
+        type: boolean
+        required: false
+        default: true
 
 permissions:
   contents: read
@@ -90,6 +95,7 @@ jobs:
   # served once GitHub retired that runner image: jobs asking for it fail in
   # 0s with "The configuration 'macos-14-arm64-us-default' is not supported".
   package-macos:
+    if: ${{ inputs.macos }}
     runs-on: macos-15
     outputs:
       # success once the zip is uploaded, whatever the tests after it do.
@@ -174,7 +180,7 @@ jobs:
     needs: package-macos
     # Runs whenever the zip was uploaded, even if package-macos's tests
     # failed after it.
-    if: ${{ !cancelled() && needs.package-macos.outputs.zip == 'success' }}
+    if: ${{ inputs.macos && !cancelled() && needs.package-macos.outputs.zip == 'success' }}
     runs-on: macos-15
     steps:
       - name: Checkout

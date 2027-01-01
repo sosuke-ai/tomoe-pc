@@ -30,6 +30,18 @@ these files:
 The latest release's files can always be fetched at
 `https://github.com/sosuke-ai/tomoe-pc/releases/latest/download/<file>`.
 
+**The dev build** is a rolling pre-release, rebuilt from every push to `main`
+whose tests pass. It's Linux only, and it needs no GitHub sign-in:
+
+```sh
+curl -LO https://github.com/sosuke-ai/tomoe-pc/releases/download/dev/tomoe-linux-x86_64.tar.gz
+curl -LO https://github.com/sosuke-ai/tomoe-pc/releases/download/dev/SHA256SUMS
+sha256sum -c SHA256SUMS --ignore-missing
+```
+
+Install it as described under [Linux](#linux). It's replaced on every push,
+so if the checksum doesn't match, download both files again.
+
 **Test builds** come from CI. Every CI run builds a `Tomoe-macos-arm64` and a
 `tomoe-linux-x86_64` artifact. To get one, open a run on the
 [Actions page](https://github.com/sosuke-ai/tomoe-pc/actions/workflows/ci.yml)
