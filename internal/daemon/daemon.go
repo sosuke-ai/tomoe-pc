@@ -62,6 +62,9 @@ type Daemon struct {
 
 	// Version is reported by the dictation API's health check.
 	Version string
+	// VADPath is the speech detector model the dictation API's jobs split
+	// long recordings with.
+	VADPath string
 }
 
 const saveQueueDepth = 16
@@ -186,7 +189,7 @@ func (d *Daemon) Run(ctx context.Context) error {
 		// with the loaded model. Stopped (waiting for a transcription under
 		// way) before Run returns, so before the engines are closed.
 		if d.cfg.Dictation.API {
-			api := &sttapi.Server{Engines: d.engines, Version: d.Version}
+			api := &sttapi.Server{Engines: d.engines, Version: d.Version, VADPath: d.VADPath}
 			if stop, err := api.Serve(sttapi.SocketPath()); err != nil {
 				fmt.Fprintf(os.Stderr, "Warning: dictation API unavailable: %v\n", err)
 			} else {

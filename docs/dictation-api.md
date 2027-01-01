@@ -90,6 +90,64 @@ Every error is JSON, `{"error":"<why>"}`, with one of these statuses:
 - **Speed:** a few seconds of speech takes about a second when the model is
   loaded.
 
+## Long recordings: jobs
+
+For audio longer than `/v1/transcribe` takes, up to 3 hours, submit a job and
+poll it. A job is transcribed in the background, one speech segment at a time,
+and dictation clips go first between segments, so dictation stays fast while a
+long job runs. Jobs run one at a time, in the order submitted.
+
+### POST /v1/jobs?lang=en
+
+- The body is the audio, with the same `Content-Type`s as `/v1/transcribe`.
+  Chunked uploads are fine.
+- The upload is written to a temporary file (mode 0600), never held in memory.
+- Caps: 1 GB and 3 hours. At most 8 jobs can be queued or running at once.
+- Jobs always decode through ffmpeg.
+
+```json
+202 {"id":"0b7c…","state":"queued"}
+```
+
+Errors: 400 (unknown `lang`, empty body), 413 (over 1 GB), 415 (type), and 503
+(8 jobs already, the daemon is shutting down, or the speech detector model
+isn't downloaded). A file longer than 3 hours, or one that won't decode, is
+accepted and then fails (see `error` below).
+
+### GET /v1/jobs/{id}
+
+```json
+{"id":"0b7c…","state":"running","language":"en","duration":3600.0,"done_seconds":812.4,
+ "segments":[{"start":0.31,"end":12.8,"text":"…"}, …],"created_at":"2027-01-01T18:00:00Z"}
+```
+
+| Field | Meaning |
+|---|---|
+| `state` | `queued`, `running`, `done`, `failed` or `cancelled` |
+| `duration` | The recording's length in seconds. It is 0 until decoding finishes, early in `running`. |
+| `done_seconds` | How far into the recording transcription has got. Progress is `done_seconds / duration`. |
+| `segments` | The segments transcribed so far, in order, as in `/v1/transcribe` |
+| `text` | All the segments' text joined with spaces. Only present when `done`. |
+| `error` | Why it `failed`, or why it was `cancelled` by a shutdown |
+
+A segment that fails to transcribe is skipped, as in `/v1/transcribe`; a job
+fails only if no segment transcribes.
+
+- Poll every few seconds. An hour takes about 18 minutes on an NVIDIA GPU with
+  the default model, and longer on a CPU.
+- An unknown id answers 404.
+- Finished jobs are kept for 24 hours. Jobs live in memory only, so a daemon
+  restart loses them; submit again.
+
+### DELETE /v1/jobs/{id}
+
+- A queued or running job is cancelled: it stops before its next segment
+  (or at once while still decoding),
+  keeps the segments done so far, and ends `cancelled`. The answer is
+  `{"id":…,"state":"cancelled"}`.
+- A finished job is removed. The answer is its final state, with
+  `"removed":"true"`.
+
 ## Starting with the session
 
 With systemd (Ubuntu and most Linux desktops), the daemon installs and enables

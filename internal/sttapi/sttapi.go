@@ -14,6 +14,9 @@
 //	                               → {"text":…,"language":…,"duration":s,
 //	                                  "segments":[{"start":s,"end":s,"text":…}]}
 //
+//	POST /v1/jobs?lang=en, GET|DELETE /v1/jobs/{id}: long recordings in the
+//	background (jobs.go)
+//
 // Errors are {"error":"…"} with 400 (unknown language, empty or
 // undecodable audio), 405, 413 (over 25 MB or 10 minutes), 415 (type),
 // 503 (busy or shutting down; Retry-After: 1), 504 (no result within
@@ -39,6 +42,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sosuke-ai/tomoe-pc/internal/toolpath"
@@ -76,9 +80,25 @@ type Server struct {
 	Timeout     time.Duration // per request, waiting included, plus the clip's length
 	Waiting     int           // requests that may wait behind the one running
 
+	// Jobs (see jobs.go). VADPath is the speech detector model jobs split
+	// audio with.
+	VADPath        string
+	MaxJobBytes    int64
+	MaxJobDuration time.Duration
+	JobRetention   time.Duration // finished jobs are removed after this
+	MaxJobs        int           // queued or running at once
+
 	// decodeFFmpeg turns any audio ffmpeg reads into 16 kHz mono samples;
 	// tests replace it.
 	decodeFFmpeg func(ctx context.Context, audio []byte, maxDur time.Duration) ([]float32, error)
+
+	decodeToRaw  func(ctx context.Context, src, dst string, maxDur time.Duration) (float64, error)
+	newSegmenter func() (segmenter, error)
+	noVAD        bool
+	jobs         jobsState
+	// dictWaiting counts clips waiting for the engine; jobs let them go
+	// first.
+	dictWaiting atomic.Int32
 
 	once     sync.Once
 	slots    chan struct{} // held from arrival to response: running + waiting
@@ -109,6 +129,8 @@ func (s *Server) init() {
 		s.slots = make(chan struct{}, 1+s.Waiting)
 		s.run = make(chan struct{}, 1)
 		s.closed = make(chan struct{})
+		s.noVAD = s.newSegmenter == nil && s.VADPath == ""
+		s.initJobs()
 	})
 }
 
@@ -144,6 +166,7 @@ func (s *Server) Serve(path string) (stop func(), err error) {
 		}
 		_ = os.Remove(path)
 	}
+	removeStaleJobFiles()
 	ln, err := net.Listen("unix", path)
 	if err != nil {
 		return nil, err
@@ -179,6 +202,8 @@ func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/v1/health", s.health)
 	mux.HandleFunc("/v1/transcribe", s.transcribe)
+	mux.HandleFunc("/v1/jobs", s.jobsHandler)
+	mux.HandleFunc("/v1/jobs/", s.jobsHandler)
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusNotFound, "no such endpoint; see /v1/health and /v1/transcribe")
 	})
@@ -344,13 +369,17 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 	}
 	deadline.Reset(time.Until(start.Add(s.Timeout + clip)))
 
-	// Wait for the engine.
+	// Wait for the engine, ahead of any job.
+	s.dictWaiting.Add(1)
 	select {
 	case s.run <- struct{}{}:
+		s.dictWaiting.Add(-1)
 	case <-s.closed:
+		s.dictWaiting.Add(-1)
 		busy(w, "Tomoe is shutting down")
 		return
 	case <-ctx.Done():
+		s.dictWaiting.Add(-1)
 		s.timedOut(w, r, s.Timeout+clip)
 		return
 	}

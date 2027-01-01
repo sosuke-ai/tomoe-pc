@@ -223,6 +223,7 @@ func runStart(cmd *cobra.Command, args []string) error {
 	// Run daemon
 	d := daemon.New(cfg, engines, svc, opts)
 	d.Version = Version
+	d.VADPath = status.VADPath
 	return d.Run(context.Background())
 }
 
