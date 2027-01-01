@@ -2,7 +2,6 @@ package transcribe
 
 import (
 	"fmt"
-	"os"
 	"strings"
 
 	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
@@ -136,22 +135,11 @@ func (e *parakeetEngine) TranscribeFile(path string) (*Result, error) {
 		return nil, fmt.Errorf("unsupported audio format: %s", path)
 	}
 
-	wavPath := path
-	if needsConversion(path) {
-		converted, err := convertToWAV(path)
-		if err != nil {
-			return nil, fmt.Errorf("converting %s to WAV: %w", path, err)
-		}
-		defer func() { _ = os.Remove(converted) }()
-		wavPath = converted
+	samples, err := readAudio16k(path)
+	if err != nil {
+		return nil, err
 	}
-
-	wave := sherpa.ReadWave(wavPath)
-	if wave == nil {
-		return nil, fmt.Errorf("failed to read audio file: %s", wavPath)
-	}
-
-	return e.TranscribeSamples(wave.Samples)
+	return e.TranscribeSamples(samples)
 }
 
 // Hold keeps the model loaded until release is called (see the package's

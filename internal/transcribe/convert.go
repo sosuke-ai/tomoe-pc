@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"strings"
 
+	sherpa "github.com/k2-fsa/sherpa-onnx-go/sherpa_onnx"
+
 	"github.com/sosuke-ai/tomoe-pc/internal/toolpath"
 )
 
@@ -60,4 +62,34 @@ func convertToWAV(srcPath string) (string, error) {
 func needsConversion(path string) bool {
 	ext := strings.ToLower(filepath.Ext(path))
 	return ext != ".wav" && supportedExtensions[ext]
+}
+
+// readAudio16k reads an audio file as 16 kHz mono samples, the models'
+// input: a WAV already in that form directly, anything else (another
+// format, or a WAV at another rate) converted with ffmpeg first.
+func readAudio16k(path string) ([]float32, error) {
+	wavPath := path
+	if needsConversion(path) {
+		converted, err := convertToWAV(path)
+		if err != nil {
+			return nil, fmt.Errorf("converting %s to WAV: %w", path, err)
+		}
+		defer func() { _ = os.Remove(converted) }()
+		wavPath = converted
+	}
+	wave := sherpa.ReadWave(wavPath)
+	if wave == nil {
+		return nil, fmt.Errorf("failed to read audio file: %s", wavPath)
+	}
+	if wavPath == path && wave.SampleRate != sampleRate {
+		converted, err := convertToWAV(path)
+		if err != nil {
+			return nil, fmt.Errorf("converting %s to 16 kHz: %w", path, err)
+		}
+		defer func() { _ = os.Remove(converted) }()
+		if wave = sherpa.ReadWave(converted); wave == nil {
+			return nil, fmt.Errorf("failed to read converted audio: %s", converted)
+		}
+	}
+	return wave.Samples, nil
 }

@@ -2,8 +2,10 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
+	"math"
 	"os"
 	"runtime"
 	"strings"
@@ -463,6 +465,19 @@ var transcribeCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		filePath := args[0]
+		asJSON, _ := cmd.Flags().GetBool("json")
+		noSpeakers, _ := cmd.Flags().GetBool("no-speakers")
+		// With --json, stdout carries only the JSON: everything printed
+		// while loading and transcribing goes to stderr.
+		var jsonOut io.Writer
+		if asJSON {
+			out, err := stdoutForJSON()
+			if err != nil {
+				return err
+			}
+			defer func() { _ = out.Close() }()
+			jsonOut = out
+		}
 
 		if !transcribe.IsSupportedFormat(filePath) {
 			return fmt.Errorf("unsupported audio format: %s (supported: .wav, .flac, .ogg, .mp3, .m4a)", filePath)
@@ -513,12 +528,10 @@ var transcribeCmd = &cobra.Command{
 		defer engines.Close()
 
 		engine := engines.Default()
-		asJSON, _ := cmd.Flags().GetBool("json")
-		noSpeakers, _ := cmd.Flags().GetBool("no-speakers")
 
 		// If diarization models are available, transcribe with speaker labels
 		if status.DiarizationReady() && !noSpeakers {
-			return transcribeWithSpeakers(engine, filePath, status, cfg.Meeting.SpeakerModel, useGPU, asJSON)
+			return transcribeWithSpeakers(engine, filePath, status, cfg.Meeting.SpeakerModel, useGPU, jsonOut)
 		}
 
 		// Plain transcription without speaker identification
@@ -527,15 +540,15 @@ var transcribeCmd = &cobra.Command{
 			return fmt.Errorf("transcription failed: %w", err)
 		}
 
-		if asJSON {
-			out := fileTranscript{Text: result.Text, Language: result.Language, Duration: result.Duration, Segments: []fileSegment{}}
+		if jsonOut != nil {
+			out := fileTranscript{Text: result.Text, Language: result.Language, Duration: ms(result.Duration), Segments: []fileSegment{}}
 			if out.Language == "" {
 				out.Language = engines.DefaultLang()
 			}
 			for _, sg := range result.Segments {
-				out.Segments = append(out.Segments, fileSegment{Start: sg.Start, End: sg.End, Text: sg.Text})
+				out.Segments = append(out.Segments, fileSegment{Start: ms(sg.Start), End: ms(sg.End), Text: sg.Text})
 			}
-			return printJSON(out)
+			return writeJSON(jsonOut, out)
 		}
 
 		if result.Text == "" {
@@ -577,6 +590,15 @@ type fileSegment struct {
 	Speaker string  `json:"speaker,omitempty"`
 }
 
+func writeJSON(w io.Writer, v any) error {
+	enc := json.NewEncoder(w)
+	enc.SetIndent("", "  ")
+	return enc.Encode(v)
+}
+
+// ms rounds seconds to milliseconds.
+func ms(s float64) float64 { return math.Round(s*1000) / 1000 }
+
 // runsOn says what models loaded now would run on, and why not the GPU.
 func runsOn(gpuEnabled bool) string {
 	if !gpuEnabled {
@@ -589,7 +611,7 @@ func runsOn(gpuEnabled bool) string {
 }
 
 // transcribeWithSpeakers runs diarization then transcribes each speaker segment.
-func transcribeWithSpeakers(engine transcribe.Engine, filePath string, status *models.Status, speakerModel string, useGPU, asJSON bool) error {
+func transcribeWithSpeakers(engine transcribe.Engine, filePath string, status *models.Status, speakerModel string, useGPU bool, jsonOut io.Writer) error {
 	// Decode audio to float32 for diarization
 	samples, err := session.DecodeToFloat32(filePath)
 	if err != nil {
@@ -612,10 +634,10 @@ func transcribeWithSpeakers(engine transcribe.Engine, filePath string, status *m
 		return fmt.Errorf("diarization failed: %w", err)
 	}
 
-	out := fileTranscript{Language: "en", Duration: duration, Segments: []fileSegment{}}
+	out := fileTranscript{Language: "en", Duration: ms(duration), Segments: []fileSegment{}}
 	if len(diarSegments) == 0 {
-		if asJSON {
-			return printJSON(out)
+		if jsonOut != nil {
+			return writeJSON(jsonOut, out)
 		}
 		fmt.Println("(no speech detected)")
 		return nil
@@ -644,20 +666,20 @@ func transcribeWithSpeakers(engine transcribe.Engine, filePath string, status *m
 		}
 
 		label := speakerMap[ds.Speaker]
-		if asJSON {
-			out.Segments = append(out.Segments, fileSegment{Start: ds.Start, End: ds.End, Text: result.Text, Speaker: label})
+		if jsonOut != nil {
+			out.Segments = append(out.Segments, fileSegment{Start: ms(ds.Start), End: ms(ds.End), Text: result.Text, Speaker: label})
 			continue
 		}
 		fmt.Printf("[%s] %s: %s\n", formatTimestamp(ds.Start), label, result.Text)
 	}
 
-	if asJSON {
+	if jsonOut != nil {
 		texts := make([]string, len(out.Segments))
 		for i, sg := range out.Segments {
 			texts[i] = sg.Text
 		}
 		out.Text = strings.Join(texts, " ")
-		return printJSON(out)
+		return writeJSON(jsonOut, out)
 	}
 	fmt.Fprintf(os.Stderr, "Duration: %.1fs\n", duration)
 	return nil
