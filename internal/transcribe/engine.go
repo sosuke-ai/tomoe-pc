@@ -9,6 +9,16 @@ type Result struct {
 	Timestamps []float32
 	Duration   float64 // audio duration in seconds
 	Language   string  // detected language code
+	// Segments are the stretches of speech the text came from, in order,
+	// with times from the start of the audio. Engines that don't split
+	// the audio leave it empty.
+	Segments []Segment
+}
+
+// Segment is one stretch of speech in a Result.
+type Segment struct {
+	Start, End float64 // seconds from the start of the audio
+	Text       string
 }
 
 // Engine wraps speech recognition capabilities.

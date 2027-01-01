@@ -163,6 +163,23 @@ func (e *parakeetEngine) Hold() (release func()) {
 	return func() {}
 }
 
+// Loaded reports whether the model is in memory now (see the package's
+// Loaded).
+func (e *parakeetEngine) Loaded() bool {
+	if l, ok := e.decoder.(interface{ Loaded() bool }); ok {
+		return l.Loaded()
+	}
+	return true
+}
+
+// Device is where the model runs (see the package's Device).
+func (e *parakeetEngine) Device() string {
+	if d, ok := e.decoder.(interface{ Device() string }); ok {
+		return d.Device()
+	}
+	return "cpu"
+}
+
 // Close releases all native resources.
 func (e *parakeetEngine) Close() {
 	e.decoder.close()
@@ -175,6 +192,9 @@ func (e *parakeetEngine) transcribeDirect(samples []float32, duration float64) (
 		return nil, err
 	}
 	r.Duration = duration
+	if r.Text != "" {
+		r.Segments = []Segment{{Start: 0, End: duration, Text: r.Text}}
+	}
 	return r, nil
 }
 
@@ -199,6 +219,7 @@ func (e *parakeetEngine) transcribeWithVAD(samples []float32, duration float64) 
 	var allTokens []string
 	var allTimestamps []float32
 	var lang string
+	var segments []Segment
 
 	for !vad.IsEmpty() {
 		segment := vad.Front()
@@ -213,6 +234,12 @@ func (e *parakeetEngine) transcribeWithVAD(samples []float32, duration float64) 
 			continue
 		}
 		texts = append(texts, r.Text)
+		start := float64(segment.Start) / sampleRate
+		segments = append(segments, Segment{
+			Start: start,
+			End:   start + float64(len(segment.Samples))/sampleRate,
+			Text:  r.Text,
+		})
 		allTokens = append(allTokens, r.Tokens...)
 		allTimestamps = append(allTimestamps, r.Timestamps...)
 		if lang == "" {
@@ -226,5 +253,6 @@ func (e *parakeetEngine) transcribeWithVAD(samples []float32, duration float64) 
 		Timestamps: allTimestamps,
 		Duration:   duration,
 		Language:   lang,
+		Segments:   segments,
 	}, nil
 }

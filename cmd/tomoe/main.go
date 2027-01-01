@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -83,6 +84,13 @@ var startCmd = &cobra.Command{
 func runStart(cmd *cobra.Command, args []string) error {
 	// Check if already running
 	if daemon.IsRunning() {
+		if os.Getenv("INVOCATION_ID") != "" {
+			// Started at login by systemd (tomoe.service) while a daemon
+			// started some other way runs: nothing to do, and not a
+			// failure for systemd to retry.
+			fmt.Printf("Daemon already running (PID %d); not starting another.\n", daemon.ReadPID())
+			return nil
+		}
 		return fmt.Errorf("daemon already running (PID %d)", daemon.ReadPID())
 	}
 
@@ -212,6 +220,7 @@ func runStart(cmd *cobra.Command, args []string) error {
 
 	// Run daemon
 	d := daemon.New(cfg, engines, svc, opts)
+	d.Version = Version
 	return d.Run(context.Background())
 }
 
@@ -504,16 +513,29 @@ var transcribeCmd = &cobra.Command{
 		defer engines.Close()
 
 		engine := engines.Default()
+		asJSON, _ := cmd.Flags().GetBool("json")
+		noSpeakers, _ := cmd.Flags().GetBool("no-speakers")
 
 		// If diarization models are available, transcribe with speaker labels
-		if status.DiarizationReady() {
-			return transcribeWithSpeakers(engine, filePath, status, cfg.Meeting.SpeakerModel, useGPU)
+		if status.DiarizationReady() && !noSpeakers {
+			return transcribeWithSpeakers(engine, filePath, status, cfg.Meeting.SpeakerModel, useGPU, asJSON)
 		}
 
-		// Fallback: plain transcription without speaker identification
+		// Plain transcription without speaker identification
 		result, err := engine.TranscribeFile(filePath)
 		if err != nil {
 			return fmt.Errorf("transcription failed: %w", err)
+		}
+
+		if asJSON {
+			out := fileTranscript{Text: result.Text, Language: result.Language, Duration: result.Duration, Segments: []fileSegment{}}
+			if out.Language == "" {
+				out.Language = engines.DefaultLang()
+			}
+			for _, sg := range result.Segments {
+				out.Segments = append(out.Segments, fileSegment{Start: sg.Start, End: sg.End, Text: sg.Text})
+			}
+			return printJSON(out)
 		}
 
 		if result.Text == "" {
@@ -533,6 +555,28 @@ var transcribeCmd = &cobra.Command{
 	},
 }
 
+func init() {
+	transcribeCmd.Flags().Bool("json", false, `Print {"text","language","duration","segments":[{"start","end","text","speaker"}]} instead of text`)
+	transcribeCmd.Flags().Bool("no-speakers", false, "Don't identify speakers: one transcript, as dictation gives")
+}
+
+// fileTranscript is `tomoe transcribe --json`'s output: the dictation
+// API's response (internal/sttapi), plus each segment's speaker when
+// speakers are identified.
+type fileTranscript struct {
+	Text     string        `json:"text"`
+	Language string        `json:"language"`
+	Duration float64       `json:"duration"`
+	Segments []fileSegment `json:"segments"`
+}
+
+type fileSegment struct {
+	Start   float64 `json:"start"`
+	End     float64 `json:"end"`
+	Text    string  `json:"text"`
+	Speaker string  `json:"speaker,omitempty"`
+}
+
 // runsOn says what models loaded now would run on, and why not the GPU.
 func runsOn(gpuEnabled bool) string {
 	if !gpuEnabled {
@@ -545,7 +589,7 @@ func runsOn(gpuEnabled bool) string {
 }
 
 // transcribeWithSpeakers runs diarization then transcribes each speaker segment.
-func transcribeWithSpeakers(engine transcribe.Engine, filePath string, status *models.Status, speakerModel string, useGPU bool) error {
+func transcribeWithSpeakers(engine transcribe.Engine, filePath string, status *models.Status, speakerModel string, useGPU, asJSON bool) error {
 	// Decode audio to float32 for diarization
 	samples, err := session.DecodeToFloat32(filePath)
 	if err != nil {
@@ -568,7 +612,11 @@ func transcribeWithSpeakers(engine transcribe.Engine, filePath string, status *m
 		return fmt.Errorf("diarization failed: %w", err)
 	}
 
+	out := fileTranscript{Language: "en", Duration: duration, Segments: []fileSegment{}}
 	if len(diarSegments) == 0 {
+		if asJSON {
+			return printJSON(out)
+		}
 		fmt.Println("(no speech detected)")
 		return nil
 	}
@@ -596,9 +644,21 @@ func transcribeWithSpeakers(engine transcribe.Engine, filePath string, status *m
 		}
 
 		label := speakerMap[ds.Speaker]
+		if asJSON {
+			out.Segments = append(out.Segments, fileSegment{Start: ds.Start, End: ds.End, Text: result.Text, Speaker: label})
+			continue
+		}
 		fmt.Printf("[%s] %s: %s\n", formatTimestamp(ds.Start), label, result.Text)
 	}
 
+	if asJSON {
+		texts := make([]string, len(out.Segments))
+		for i, sg := range out.Segments {
+			texts[i] = sg.Text
+		}
+		out.Text = strings.Join(texts, " ")
+		return printJSON(out)
+	}
 	fmt.Fprintf(os.Stderr, "Duration: %.1fs\n", duration)
 	return nil
 }

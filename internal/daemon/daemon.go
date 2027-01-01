@@ -26,6 +26,7 @@ import (
 	"github.com/sosuke-ai/tomoe-pc/internal/platform"
 	"github.com/sosuke-ai/tomoe-pc/internal/session"
 	"github.com/sosuke-ai/tomoe-pc/internal/speaker"
+	"github.com/sosuke-ai/tomoe-pc/internal/sttapi"
 	"github.com/sosuke-ai/tomoe-pc/internal/transcribe"
 	"github.com/sosuke-ai/tomoe-pc/internal/videohint"
 )
@@ -58,6 +59,9 @@ type Daemon struct {
 	saveWG    sync.WaitGroup
 
 	tray *daemonTray
+
+	// Version is reported by the dictation API's health check.
+	Version string
 }
 
 const saveQueueDepth = 16
@@ -177,6 +181,20 @@ func (d *Daemon) Run(ctx context.Context) error {
 		}); err != nil {
 			fmt.Fprintf(os.Stderr, "Warning: control socket unavailable (tomoe toggle won't work): %v\n", err)
 		}
+
+		// The dictation API: other programs of the user's transcribe clips
+		// with the loaded model. Stopped (waiting for a transcription under
+		// way) before Run returns, so before the engines are closed.
+		if d.cfg.Dictation.API {
+			api := &sttapi.Server{Engines: d.engines, Version: d.Version}
+			if stop, err := api.Serve(sttapi.SocketPath()); err != nil {
+				fmt.Fprintf(os.Stderr, "Warning: dictation API unavailable: %v\n", err)
+			} else {
+				defer stop()
+				fmt.Printf("Dictation API: %s\n", sttapi.SocketPath())
+			}
+		}
+		ensureStartAtLogin(d.cfg.Dictation.StartAtLogin)
 
 		// Start meeting auto-detector (optional)
 		var detectCh <-chan meeting.MeetingEvent

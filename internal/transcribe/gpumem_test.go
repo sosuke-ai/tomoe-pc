@@ -114,7 +114,7 @@ func TestGPUMemoryStaysFlat(t *testing.T) {
 
 	release()
 	deadline := time.Now().Add(idle + 30*time.Second)
-	for e.(*parakeetEngine).decoder.(*gpuThread).loaded() && time.Now().Before(deadline) {
+	for e.(*parakeetEngine).decoder.(*gpuThread).Loaded() && time.Now().Before(deadline) {
 		time.Sleep(time.Second)
 	}
 	time.Sleep(time.Second)

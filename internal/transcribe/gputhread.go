@@ -37,6 +37,10 @@ type gpuThread struct {
 	now      func() time.Time
 	users    sync.WaitGroup // callers that may still send to jobs
 	fires    atomic.Int32   // release timer firings, for tests
+
+	// Kept by the thread for callers that mustn't wait behind a decode.
+	isLoaded atomic.Bool
+	onCPU    atomic.Bool // the decoder runs on the CPU (no GPU, or it failed)
 }
 
 var errClosed = errors.New("transcription engine is closed")
@@ -95,7 +99,19 @@ func (t *gpuThread) ensure() error {
 		return err
 	}
 	t.dec = dec
+	t.noteDecoder()
 	return nil
+}
+
+// noteDecoder records whether the decoder is loaded and where it runs.
+// On the thread only.
+func (t *gpuThread) noteDecoder() {
+	t.isLoaded.Store(t.dec != nil)
+	if t.dec == nil {
+		return // keeps where it last ran
+	}
+	g, ok := t.dec.(*gpuDecoder)
+	t.onCPU.Store(!ok || g.cpu != nil)
 }
 
 func (t *gpuThread) decode(samples []float32) (*Result, error) {
@@ -112,6 +128,7 @@ func (t *gpuThread) decode(samples []float32) (*Result, error) {
 	t.do(func() {
 		if err = t.ensure(); err == nil {
 			res, err = t.dec.decode(samples)
+			t.noteDecoder()
 		}
 	})
 
@@ -201,20 +218,23 @@ func (t *gpuThread) releaseIfIdle() {
 		if ok && t.dec != nil {
 			t.dec.close()
 			t.dec = nil
+			t.noteDecoder()
 			fmt.Printf("Transcription: model released after %s unused; it loads again when needed\n", t.idle)
 		}
 	})
 }
 
-// loaded reports whether the decoder is loaded.
-func (t *gpuThread) loaded() bool {
-	if !t.enter() {
-		return false
+// Loaded reports whether the decoder is loaded, without waiting for a
+// decode under way.
+func (t *gpuThread) Loaded() bool { return t.isLoaded.Load() }
+
+// Device is "gpu", or "cpu" if the decoder runs on the CPU because the
+// GPU wasn't usable when it loaded or failed since.
+func (t *gpuThread) Device() string {
+	if t.onCPU.Load() {
+		return "cpu"
 	}
-	defer t.users.Done()
-	var ok bool
-	t.do(func() { ok = t.dec != nil })
-	return ok
+	return "gpu"
 }
 
 func (t *gpuThread) close() {
@@ -234,6 +254,7 @@ func (t *gpuThread) close() {
 			t.dec.close()
 			t.dec = nil
 		}
+		t.noteDecoder()
 	})
 	close(t.jobs)
 }
@@ -246,4 +267,22 @@ func Hold(e Engine) (release func()) {
 		return h.Hold()
 	}
 	return func() {}
+}
+
+// Loaded reports whether e's model is in memory now. Only an engine that
+// releases its model when idle (a GPU engine) can say false; the next
+// transcription then loads it first.
+func Loaded(e Engine) bool {
+	if l, ok := e.(interface{ Loaded() bool }); ok {
+		return l.Loaded()
+	}
+	return true
+}
+
+// Device is where e's model runs: "gpu" or "cpu".
+func Device(e Engine) string {
+	if d, ok := e.(interface{ Device() string }); ok {
+		return d.Device()
+	}
+	return "cpu"
 }

@@ -126,6 +126,10 @@ export interface Config {
     // models.ASRModels ID, or "auto".
     Model: string;
   };
+  Dictation: {
+    API: boolean;
+    StartAtLogin: boolean;
+  };
   Output: {
     AutoPaste: boolean;
     Clipboard: boolean;

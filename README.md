@@ -75,6 +75,7 @@ tomoe stop                            # Stop daemon
 tomoe status                          # Show daemon/system/model/GPU info
 tomoe version                         # Print version
 tomoe transcribe <file>               # Transcribe audio file (WAV, FLAC, OGG, MP3, M4A)
+tomoe transcribe <file> --json --no-speakers  # JSON like the dictation API, one speaker
 tomoe model download                  # Force re-download base models
 tomoe model download --multilingual   # Download base + Bengali models
 tomoe model status                    # Show model info + integrity check
@@ -129,6 +130,10 @@ default_lang = 'en'       # language used when a hotkey fires without explicit l
 auto_paste = true
 clipboard = true
 silence_timeout = 5.0
+
+[dictation]
+api = true                # other programs of yours can transcribe clips through the daemon (docs/dictation-api.md)
+start_at_login = true     # Linux/systemd: the daemon enables the tomoe.service user unit so it starts at login
 
 [meeting]
 default_sources = 'both'
@@ -272,6 +277,13 @@ Monitor Capturer → StreamCapturer → VAD → Transcribe(lang) → Embed → C
 | `~/.local/share/tomoe/voices/` | Voice profiles (only with `voice_recognition = 'local'`; fingerprints, no audio) |
 | `~/.local/share/tomoe/lib/` | GPU libraries (if installed) |
 | `~/.local/state/tomoe/calendar/` | Calendar matches and plug-ins' days (only with `[calendar]` on; private to you, safe to delete) |
+
+## Dictation API
+
+While the daemon runs, your other programs can transcribe clips with its loaded
+model, over a Unix socket only your user can open: see
+[docs/dictation-api.md](docs/dictation-api.md). It and starting at login are on
+by default.
 
 ## Plug-ins: send transcripts to other services
 

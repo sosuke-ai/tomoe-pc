@@ -183,6 +183,9 @@ Pick one.
   and download the models. Then run `tomoe` (or `tomoe start`) to start the
   dictation daemon with its tray icon. `tomoe stop` stops it. Running `tomoe`
   by itself also does the init on first run.
+  With systemd, the daemon also enables a user unit so it starts at every
+  login, and serves the [dictation API](dictation-api.md) to your other
+  programs. Both are on by default; see that page to turn them off.
 
 To check everything, run `tomoe status` for the daemon, devices, models and
 GPU, or `tomoe model status` for the models alone. To re-fetch models, run

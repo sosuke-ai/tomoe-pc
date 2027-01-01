@@ -18,6 +18,7 @@ type Config struct {
 	Audio         AudioConfig         `toml:"audio"`
 	Transcription TranscriptionConfig `toml:"transcription"`
 	Output        OutputConfig        `toml:"output"`
+	Dictation     DictationConfig     `toml:"dictation"`
 	Publish       []PublishConfig     `toml:"publish,omitempty"`
 	Meeting       MeetingConfig       `toml:"meeting"`
 	Multilingual  MultilingualConfig  `toml:"multilingual"`
@@ -87,6 +88,20 @@ type OutputConfig struct {
 	// YourName names your own lines (your microphone's "You") in WebVTT
 	// exports and in transcripts sent to plug-ins; "" keeps "You".
 	YourName string `toml:"your_name,omitempty"`
+}
+
+// DictationConfig holds settings for dictation done by other programs.
+type DictationConfig struct {
+	// API lets other programs of yours transcribe audio clips through the
+	// daemon's loaded model: HTTP over the Unix socket
+	// $XDG_RUNTIME_DIR/tomoe/stt.sock, which only your user can open (see
+	// internal/sttapi and docs/dictation-api.md). On by default.
+	API bool `toml:"api"`
+	// StartAtLogin has the daemon start with your desktop session: on
+	// Linux with systemd, the daemon installs and enables the user unit
+	// tomoe.service each time it starts, and false removes it. On by
+	// default, so that the API is there without a setup step.
+	StartAtLogin bool `toml:"start_at_login"`
 }
 
 // MultilingualConfig holds multilingual transcription settings.
@@ -523,6 +538,10 @@ func DefaultConfig() *Config {
 			TwoPass:   false,
 			Model:     "auto",
 			LiveModel: "auto",
+		},
+		Dictation: DictationConfig{
+			API:          true,
+			StartAtLogin: true,
 		},
 		Output: OutputConfig{
 			AutoPaste:      true,

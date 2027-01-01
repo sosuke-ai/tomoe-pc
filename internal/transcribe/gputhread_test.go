@@ -125,19 +125,19 @@ func TestGPUThreadReleasesWhenIdle(t *testing.T) {
 	}
 	defer th.close()
 
-	waitFor(t, "release after idle", func() bool { return !th.loaded() })
+	waitFor(t, "release after idle", func() bool { return !th.Loaded() })
 	if !l.last().closed.Load() {
 		t.Fatal("released decoder wasn't closed")
 	}
 	// The next decode loads it again.
-	if _, err := th.decode(make([]float32, 160)); err != nil || l.count() != 2 || !th.loaded() {
+	if _, err := th.decode(make([]float32, 160)); err != nil || l.count() != 2 || !th.Loaded() {
 		t.Fatalf("decode after release: %v, %d loads", err, l.count())
 	}
 
 	// A hold keeps it loaded past idle, and loads it if it was released.
-	waitFor(t, "second release", func() bool { return !th.loaded() })
+	waitFor(t, "second release", func() bool { return !th.Loaded() })
 	release := th.Hold()
-	waitFor(t, "load on hold", func() bool { return th.loaded() })
+	waitFor(t, "load on hold", func() bool { return th.Loaded() })
 	// An utterance, then a silence longer than idle while still recording.
 	if _, err := th.decode(make([]float32, 160)); err != nil {
 		t.Fatal(err)
@@ -147,12 +147,12 @@ func TestGPUThreadReleasesWhenIdle(t *testing.T) {
 	if n := th.fires.Load() - fires; n > 1 {
 		t.Errorf("release timer fired %d times while held; it shouldn't spin", n)
 	}
-	if !th.loaded() || l.count() != 3 {
-		t.Fatalf("held: loaded %v, %d loads; want true, 3", th.loaded(), l.count())
+	if !th.Loaded() || l.count() != 3 {
+		t.Fatalf("held: loaded %v, %d loads; want true, 3", th.Loaded(), l.count())
 	}
 	release()
 	release() // twice is harmless
-	waitFor(t, "release after the hold ends", func() bool { return !th.loaded() })
+	waitFor(t, "release after the hold ends", func() bool { return !th.Loaded() })
 	if l.count() != 3 {
 		t.Errorf("%d loads, want 3", l.count())
 	}
@@ -166,7 +166,7 @@ func TestGPUThreadKeepsLoadedWithoutIdle(t *testing.T) {
 	}
 	defer th.close()
 	time.Sleep(50 * time.Millisecond)
-	if !th.loaded() {
+	if !th.Loaded() {
 		t.Error("released with idle 0")
 	}
 }
@@ -196,4 +196,75 @@ func TestHoldOnEngine(t *testing.T) {
 	release()
 	// An engine without a releasable model: nothing to hold.
 	Hold(&parakeetEngine{decoder: &fakeDecoder{}})()
+}
+
+// blockingDecoder decodes when told to.
+type blockingDecoder struct {
+	started, finish chan struct{}
+}
+
+func (d *blockingDecoder) decode(s []float32) (*Result, error) {
+	d.started <- struct{}{}
+	<-d.finish
+	return &Result{Text: "words"}, nil
+}
+
+func (d *blockingDecoder) close() {}
+
+func TestLoadedAndDeviceDontWaitForADecode(t *testing.T) {
+	d := &blockingDecoder{started: make(chan struct{}), finish: make(chan struct{})}
+	cpu := &fakeDecoder{}
+	th, err := newGPUThread(func() (decoder, error) {
+		return &gpuDecoder{gpu: d, loadCPU: func() (decoder, error) { return cpu, nil }}, nil
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := &parakeetEngine{decoder: th}
+	defer e.Close()
+	go func() { _, _ = e.TranscribeDirect(make([]float32, 160)) }()
+	<-d.started
+	// The thread is busy decoding; these must answer anyway.
+	done := make(chan struct{})
+	go func() {
+		if !Loaded(e) || Device(e) != "gpu" {
+			t.Errorf("mid-decode: loaded %v, device %q; want true, gpu", Loaded(e), Device(e))
+		}
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Loaded or Device waited for the decode")
+	}
+	close(d.finish)
+
+	// An engine that never releases its model, on the CPU.
+	plain := &parakeetEngine{decoder: &fakeDecoder{}}
+	if !Loaded(plain) || Device(plain) != "cpu" {
+		t.Errorf("CPU engine: loaded %v, device %q", Loaded(plain), Device(plain))
+	}
+}
+
+func TestDeviceAfterGPUFailure(t *testing.T) {
+	// The GPU returns no words for a long clip the CPU finds words in: the
+	// decoder moves to the CPU, and Device says so.
+	gpuDec := &fakeDecoder{broken: true}
+	cpu := &fakeDecoder{}
+	th, err := newGPUThread(func() (decoder, error) {
+		return &gpuDecoder{gpu: gpuDec, loadCPU: func() (decoder, error) { return cpu, nil }}, nil
+	}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer th.close()
+	if th.Device() != "gpu" {
+		t.Fatalf("before: %q", th.Device())
+	}
+	if _, err := th.decode(clip(10, true)); err != nil {
+		t.Fatal(err)
+	}
+	if th.Device() != "cpu" {
+		t.Errorf("after the GPU failed: %q, want cpu", th.Device())
+	}
 }
