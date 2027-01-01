@@ -27,11 +27,15 @@ type Segmenter struct {
 	pending []float32
 }
 
-// NewSegmenter loads the speech detector model at vadPath.
-func NewSegmenter(vadPath string) (*Segmenter, error) {
+// NewSegmenter loads the speech detector model at vadPath. maxSpeech > 0
+// splits speech longer than that many seconds (TranscribeSamples uses 30).
+func NewSegmenter(vadPath string, maxSpeech float32) (*Segmenter, error) {
 	cfg := vadModelConfig(vadPath)
 	if cfg == nil {
 		return nil, fmt.Errorf("no speech detector model")
+	}
+	if maxSpeech > 0 {
+		cfg.SileroVad.MaxSpeechDuration = maxSpeech
 	}
 	vad := sherpa.NewVoiceActivityDetector(cfg, 60.0)
 	if vad == nil {

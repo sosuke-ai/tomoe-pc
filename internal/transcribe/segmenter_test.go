@@ -31,7 +31,7 @@ func TestSegmenterFindsSpeech(t *testing.T) {
 	audio := append(make([]float32, 3*sampleRate), speech...) // 3 s of silence first
 	audio = append(audio, make([]float32, 2*sampleRate)...)
 
-	seg, err := NewSegmenter(vad)
+	seg, err := NewSegmenter(vad, 0)
 	if err != nil {
 		t.Fatal(err)
 	}

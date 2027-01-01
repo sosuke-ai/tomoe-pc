@@ -112,6 +112,7 @@ func waitJob(t *testing.T, h http.Handler, id string, state string) jobView {
 }
 
 func TestJobRunsToTheEnd(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir()) // to check for leftovers in it
 	s := jobServer(&segEngine{}, rawOf(3.5, nil))
 	h := s.Handler()
 	rec, m := post(t, h, "/v1/jobs?lang=en", "audio/mpeg", []byte("mp3 bytes"))

@@ -39,6 +39,11 @@ const (
 	defaultJobRetention   = 24 * time.Hour
 	defaultMaxJobs        = 8 // queued or running
 	jobUploadTimeout      = 30 * time.Minute
+	// jobMaxSpeech splits a job's speech into segments of at most this
+	// many seconds. A dictation clip waits for the segment being
+	// transcribed, so it bounds that wait (about a quarter of it on a GPU)
+	// while keeping enough context for the model.
+	jobMaxSpeech = 15
 )
 
 // Job states.
@@ -148,7 +153,7 @@ func (s *Server) initJobs() {
 	}
 	if s.newSegmenter == nil {
 		vad := s.VADPath
-		s.newSegmenter = func() (segmenter, error) { return transcribe.NewSegmenter(vad) }
+		s.newSegmenter = func() (segmenter, error) { return transcribe.NewSegmenter(vad, jobMaxSpeech) }
 	}
 	s.jobs.byID = map[string]*job{}
 	s.jobs.q = make(chan *job, s.MaxJobs)
