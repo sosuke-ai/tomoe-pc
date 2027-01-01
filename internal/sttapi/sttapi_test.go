@@ -406,3 +406,14 @@ func TestNothingStartsAfterStop(t *testing.T) {
 		t.Errorf("%d transcriptions, want 1", en.calls)
 	}
 }
+
+func TestTimeoutGrowsWithTheClip(t *testing.T) {
+	// 50 ms base + a 1 s clip: a transcription taking 300 ms still answers.
+	en := &fakeEngine{gate: make(chan struct{})}
+	s := &Server{Engines: fakeSet{"en": en}, Timeout: 50 * time.Millisecond}
+	go func() { time.Sleep(300 * time.Millisecond); close(en.gate) }()
+	rec, m := post(t, s.Handler(), "/v1/transcribe", "audio/wav", wav(16000, 1, 16000))
+	if rec.Code != 200 {
+		t.Fatalf("%d %v", rec.Code, m)
+	}
+}

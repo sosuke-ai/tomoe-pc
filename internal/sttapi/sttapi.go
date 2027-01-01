@@ -16,7 +16,8 @@
 //
 // Errors are {"error":"…"} with 400 (unknown language, empty or
 // undecodable audio), 405, 413 (over 25 MB or 10 minutes), 415 (type),
-// 503 (busy or shutting down; Retry-After: 1), 504 (no result in time)
+// 503 (busy or shutting down; Retry-After: 1), 504 (no result within
+// 120 s plus the clip's length)
 // or 500. One clip is transcribed at a time and a few more may wait;
 // beyond that a request gets 503 at once.
 package sttapi
@@ -72,7 +73,7 @@ type Server struct {
 
 	MaxBytes    int64         // request body cap
 	MaxDuration time.Duration // audio length cap
-	Timeout     time.Duration // per request, waiting included
+	Timeout     time.Duration // per request, waiting included, plus the clip's length
 	Waiting     int           // requests that may wait behind the one running
 
 	// decodeFFmpeg turns any audio ffmpeg reads into 16 kHz mono samples;
@@ -291,8 +292,13 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 	}
 	defer release()
 
-	ctx, cancel := context.WithTimeout(r.Context(), s.Timeout)
+	// The deadline is Timeout from arrival, extended by the clip's own
+	// length once that's known: transcription takes time in proportion.
+	start := time.Now()
+	ctx, cancel := context.WithCancel(r.Context())
 	defer cancel()
+	deadline := time.AfterFunc(s.Timeout, cancel)
+	defer deadline.Stop()
 
 	// A client that stops sending mustn't keep its place for ever.
 	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(s.Timeout))
@@ -317,7 +323,7 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusRequestEntityTooLarge, s.tooBig())
 		return
 	case ctx.Err() != nil:
-		s.timedOut(w, r)
+		s.timedOut(w, r, s.Timeout)
 		return
 	case err != nil:
 		writeError(w, http.StatusBadRequest, "decoding the audio: "+err.Error())
@@ -327,10 +333,16 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "decoding the audio: no audio in it")
 		return
 	}
-	if time.Duration(len(samples))*time.Second/sampleRate > s.MaxDuration {
+	clip := time.Duration(len(samples)) * time.Second / sampleRate
+	if clip > s.MaxDuration {
 		writeError(w, http.StatusRequestEntityTooLarge, s.tooBig())
 		return
 	}
+	if !deadline.Stop() {
+		s.timedOut(w, r, s.Timeout) // the deadline had already passed
+		return
+	}
+	deadline.Reset(time.Until(start.Add(s.Timeout + clip)))
 
 	// Wait for the engine.
 	select {
@@ -339,7 +351,7 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 		busy(w, "Tomoe is shutting down")
 		return
 	case <-ctx.Done():
-		s.timedOut(w, r)
+		s.timedOut(w, r, s.Timeout+clip)
 		return
 	}
 	// stop may have begun while this waited: then the engines are about to
@@ -375,7 +387,7 @@ func (s *Server) transcribe(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, http.StatusOK, response(o.res, lang, len(samples)))
 	case <-ctx.Done():
-		s.timedOut(w, r)
+		s.timedOut(w, r, s.Timeout+clip)
 	}
 }
 
@@ -407,11 +419,11 @@ func (s *Server) tooBig() string {
 	return fmt.Sprintf("audio too large: at most %d MB and %s", s.MaxBytes>>20, s.MaxDuration)
 }
 
-func (s *Server) timedOut(w http.ResponseWriter, r *http.Request) {
+func (s *Server) timedOut(w http.ResponseWriter, r *http.Request, limit time.Duration) {
 	if r.Context().Err() != nil {
 		return // the client went away; nobody to answer
 	}
-	writeError(w, http.StatusGatewayTimeout, fmt.Sprintf("no result within %s", s.Timeout))
+	writeError(w, http.StatusGatewayTimeout, fmt.Sprintf("no result within %s", limit.Round(time.Second)))
 }
 
 func busy(w http.ResponseWriter, why string) {

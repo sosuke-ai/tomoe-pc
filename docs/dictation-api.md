@@ -79,7 +79,7 @@ Every error is JSON, `{"error":"<why>"}`, with one of these statuses:
 | 413 | The body is over 25 MB, or the audio is longer than 10 minutes |
 | 415 | `Content-Type` isn't one of the types above |
 | 503 | Busy (another clip is being transcribed and 3 more are already waiting), or the daemon is shutting down. Comes with `Retry-After: 1`. |
-| 504 | No result within 120 seconds, waiting time included |
+| 504 | No result within 120 seconds plus the clip's length (a 10-minute clip gets 12 minutes), waiting time included |
 | 500 | Transcription failed |
 
 ## Limits
